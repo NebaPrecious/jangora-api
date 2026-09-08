@@ -83,4 +83,8 @@ export class UsersService {
 
     return this.userRepository.save(user);
   }
+
+  async deleteUser(user: User): Promise<void> {
+    await this.userRepository.remove(user);
+  }
 }

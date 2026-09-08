@@ -7,6 +7,7 @@ import { UsersModule } from './users/users.module';
 import { UserPreferencesModule } from './user-preferences/user-preferences.module';
 import { AuthModule } from './auth/auth.module';
 import { ExpensesModule } from './expenses/expenses.module';
+import { SavingsModule } from './savings/savings.module';
 
 @Module({
   imports: [
@@ -40,6 +41,8 @@ import { ExpensesModule } from './expenses/expenses.module';
     AuthModule,
 
     ExpensesModule,
+
+    SavingsModule,
   ],
 })
 export class AppModule {}

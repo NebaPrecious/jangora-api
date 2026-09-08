@@ -1,7 +1,8 @@
-import { BadRequestException, Body, Controller, Get, NotFoundException, Patch, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpStatus, NotFoundException, Patch, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
+import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
 import { UpdateCurrentUserDto } from './dto/update-current-user.dto';
 import { UsersService } from './users.service';
 
@@ -11,7 +12,10 @@ interface AuthenticatedRequest extends Request {
 
 @Controller('users')
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly firebaseAdminService: FirebaseAdminService,
+  ) {}
 
   @Get('me')
   @UseGuards(FirebaseAuthGuard)
@@ -39,6 +43,19 @@ export class UsersController {
 
     const input = this.validateUpdateBody(body);
     return this.usersService.updateUser(user, input);
+  }
+
+  @Delete('me')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(FirebaseAuthGuard)
+  async deleteCurrentUser(@Req() request: AuthenticatedRequest): Promise<void> {
+    const user = await this.usersService.findByFirebaseUid(request.user.uid);
+
+    if (user) {
+      await this.usersService.deleteUser(user);
+    }
+
+    await this.firebaseAdminService.deleteUser(request.user.uid);
   }
 
   private validateUpdateBody(body: UpdateCurrentUserDto) {

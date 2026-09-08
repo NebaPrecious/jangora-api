@@ -9,12 +9,14 @@ describe('UsersService', () => {
     findOne: jest.fn(),
     create: jest.fn(),
     save: jest.fn(),
+    remove: jest.fn(),
   };
 
   beforeEach(async () => {
     userRepository.findOne.mockReset();
     userRepository.create.mockReset();
     userRepository.save.mockReset();
+    userRepository.remove.mockReset();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -47,5 +49,14 @@ describe('UsersService', () => {
       lastName: 'Name',
       profileImageUrl: 'https://example.com/avatar.png',
     });
+  });
+
+  it('should delete a user through the repository so cascades remove owned data', async () => {
+    const user = { id: 'user-id' } as User;
+    userRepository.remove.mockResolvedValue(user);
+
+    await service.deleteUser(user);
+
+    expect(userRepository.remove).toHaveBeenCalledWith(user);
   });
 });

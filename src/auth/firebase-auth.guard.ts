@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import { CanActivate, ExecutionContext, HttpException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
 
 @Injectable()
@@ -18,8 +18,16 @@ export class FirebaseAuthGuard implements CanActivate {
       throw new UnauthorizedException('Invalid authorization header format');
     }
 
-    const decodedToken = await this.firebaseAdminService.verifyIdToken(token);
-    request.user = decodedToken;
+    try {
+      const decodedToken = await this.firebaseAdminService.verifyIdToken(token);
+      request.user = decodedToken;
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+
+      throw new UnauthorizedException('Authentication token could not be verified.');
+    }
 
     return true;
   }

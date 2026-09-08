@@ -5,9 +5,13 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   OneToMany,
+  OneToOne,
 } from 'typeorm';
 
 import { Expense } from '../../expenses/entities/expense.entity';
+import { DailySavings } from '../../savings/entities/daily-savings.entity';
+import { DailySavingsPlan } from '../../savings/entities/daily-savings-plan.entity';
+import { SavingsGoal } from '../../savings/entities/savings-goal.entity';
 
 @Entity('users')
 export class User {
@@ -37,6 +41,15 @@ export class User {
 
   @OneToMany(() => Expense, (expense) => expense.user)
   expenses: Expense[];
+
+  @OneToMany(() => SavingsGoal, (goal) => goal.user)
+  savingsGoals: SavingsGoal[];
+
+  @OneToMany(() => DailySavings, (entry) => entry.user)
+  dailySavingsEntries: DailySavings[];
+
+  @OneToOne(() => DailySavingsPlan, (plan) => plan.user)
+  dailySavingsPlan: DailySavingsPlan | null;
 
   @CreateDateColumn()
   createdAt: Date;
