@@ -1,0 +1,115 @@
+import { BadRequestException, Body, Controller, Get, NotFoundException, Patch, Req, UseGuards } from '@nestjs/common';
+import { Request } from 'express';
+import type { DecodedIdToken } from 'firebase-admin/auth';
+
+import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
+import { ExpenseCategory } from '../expenses/entities/expense.entity';
+import { User } from '../users/entities/user.entity';
+import { UsersService } from '../users/users.service';
+import { BudgetService, BudgetSettingsInput } from './budget.service';
+import { CategoryBudgets } from './entities/budget.entity';
+import type { BudgetSettingsDto } from './dto/budget-settings.dto';
+
+interface AuthenticatedRequest extends Request {
+  user: DecodedIdToken;
+}
+
+const BUDGET_KEYS = ['totalBudget', 'currency', 'categoryBudgets'];
+const EXPENSE_CATEGORIES = Object.values(ExpenseCategory);
+
+@Controller('budget')
+@UseGuards(FirebaseAuthGuard)
+export class BudgetController {
+  constructor(
+    private readonly budgetService: BudgetService,
+    private readonly usersService: UsersService,
+  ) {}
+
+  @Get()
+  async getBudget(@Req() request: AuthenticatedRequest) {
+    const user = await this.getAuthenticatedUser(request);
+    return this.budgetService.getCurrentBudgetForUser(user);
+  }
+
+  @Patch()
+  async updateBudget(@Req() request: AuthenticatedRequest, @Body() body: BudgetSettingsDto) {
+    const user = await this.getAuthenticatedUser(request);
+    return this.budgetService.upsertCurrentBudgetForUser(user, this.validateSettings(body));
+  }
+
+  @Get('evaluation')
+  async getEvaluation(@Req() request: AuthenticatedRequest) {
+    const user = await this.getAuthenticatedUser(request);
+    return this.budgetService.getEvaluationForUser(user);
+  }
+
+  private async getAuthenticatedUser(request: AuthenticatedRequest): Promise<User> {
+    const user = await this.usersService.findByFirebaseUid(request.user.uid);
+
+    if (!user) {
+      throw new NotFoundException('Authenticated user has not been synchronized.');
+    }
+
+    return user;
+  }
+
+  private validateSettings(body: BudgetSettingsDto): BudgetSettingsInput {
+    this.rejectUnsupportedBodyKeys(body);
+
+    if (!body || Object.keys(body).length === 0) {
+      throw new BadRequestException('Please provide at least one budget field to update.');
+    }
+
+    const input: BudgetSettingsInput = {};
+
+    if (body.totalBudget !== undefined) input.totalBudget = this.validateNonNegativeAmount(body.totalBudget);
+    if (body.currency !== undefined) input.currency = this.validateCurrency(body.currency);
+    if (body.categoryBudgets !== undefined) input.categoryBudgets = this.validateCategoryBudgets(body.categoryBudgets);
+
+    return input;
+  }
+
+  private validateCategoryBudgets(value: Record<string, unknown>): CategoryBudgets {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new BadRequestException('Please provide valid category budgets.');
+    }
+
+    const categoryBudgets: CategoryBudgets = {};
+
+    for (const [category, amount] of Object.entries(value)) {
+      if (!EXPENSE_CATEGORIES.includes(category as ExpenseCategory)) {
+        throw new BadRequestException('Please choose a valid expense category.');
+      }
+
+      categoryBudgets[category as ExpenseCategory] = this.validateNonNegativeAmount(amount);
+    }
+
+    return categoryBudgets;
+  }
+
+  private rejectUnsupportedBodyKeys(body: object | null | undefined): void {
+    const unsupportedKey = Object.keys(body ?? {}).find((key) => !BUDGET_KEYS.includes(key));
+
+    if (unsupportedKey) {
+      throw new BadRequestException('Unsupported budget field was provided.');
+    }
+  }
+
+  private validateNonNegativeAmount(value: unknown): string {
+    const amountText = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '';
+
+    if (!/^\d+(\.\d{1,2})?$/.test(amountText) || Number(amountText) < 0) {
+      throw new BadRequestException('Please enter a valid budget amount.');
+    }
+
+    return Number(amountText).toFixed(2);
+  }
+
+  private validateCurrency(value: unknown): string {
+    if (typeof value !== 'string' || !/^[A-Za-z]{3}$/.test(value.trim())) {
+      throw new BadRequestException('Please choose a valid currency.');
+    }
+
+    return value.trim().toUpperCase();
+  }
+}

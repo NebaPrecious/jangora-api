@@ -8,6 +8,7 @@ import {
   OneToOne,
 } from 'typeorm';
 
+import { Budget } from '../../budget/entities/budget.entity';
 import { Expense } from '../../expenses/entities/expense.entity';
 import { DailySavings } from '../../savings/entities/daily-savings.entity';
 import { DailySavingsPlan } from '../../savings/entities/daily-savings-plan.entity';
@@ -50,6 +51,9 @@ export class User {
 
   @OneToOne(() => DailySavingsPlan, (plan) => plan.user)
   dailySavingsPlan: DailySavingsPlan | null;
+
+  @OneToMany(() => Budget, (budget) => budget.user)
+  budgets: Budget[];
 
   @CreateDateColumn()
   createdAt: Date;
