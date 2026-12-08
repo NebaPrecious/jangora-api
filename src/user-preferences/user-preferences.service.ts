@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from '../users/entities/user.entity';
+import { NotificationType, resolveNotificationSettings } from '../notifications/notification-types';
 import { UpdateUserPreferencesDto } from './dto/update-user-preferences.dto';
 import { UserPreference } from './entities/user-preference.entity';
 
@@ -95,11 +96,26 @@ export class UserPreferencesService implements OnModuleInit {
       preferences.budgetAlertsEnabled = notificationLabels.includes('Weekly Financial Summary');
     }
 
+    if (input.notificationSettings !== undefined) {
+      const settings = { ...resolveNotificationSettings(preferences), ...input.notificationSettings };
+      preferences.notificationSettings = settings;
+      preferences.notificationsEnabled = Object.values(settings).some(Boolean);
+      preferences.dailyExpenseReminder = settings[NotificationType.DAILY_SPENDING_REMINDER];
+      preferences.dailySavingsReminder = settings[NotificationType.DAILY_SAVINGS_NUDGE];
+      preferences.budgetAlertsEnabled =
+        settings[NotificationType.BUDGET_WARNING] || settings[NotificationType.BUDGET_EXCEEDED];
+    }
+
     if (input.onboardingCompleted !== undefined) {
       preferences.onboardingCompleted = input.onboardingCompleted;
     }
 
     return this.preferencesRepository.save(preferences);
+  }
+
+  /** The notification switches in effect for this user. */
+  async getNotificationSettingsForUser(user: User) {
+    return resolveNotificationSettings(await this.findByUser(user));
   }
 
   private buildDefaultPreferences(user: User): DefaultUserPreferences {

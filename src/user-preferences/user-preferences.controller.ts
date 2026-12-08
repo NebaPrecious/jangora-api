@@ -3,6 +3,12 @@ import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
 import { UsersService } from '../users/users.service';
+import {
+  LegacyNotificationFlags,
+  NOTIFICATION_TYPES,
+  NotificationType,
+  resolveNotificationSettings,
+} from '../notifications/notification-types';
 import { UpdateUserPreferencesDto } from './dto/update-user-preferences.dto';
 import { UserPreferencesService } from './user-preferences.service';
 
@@ -21,7 +27,7 @@ export class UserPreferencesController {
   @UseGuards(FirebaseAuthGuard)
   async getMyPreferences(@Req() request: AuthenticatedRequest) {
     const user = await this.getAuthenticatedUser(request);
-    return this.userPreferencesService.getForUser(user);
+    return this.withNotificationSettings(await this.userPreferencesService.getForUser(user));
   }
 
   @Put('me')
@@ -32,7 +38,12 @@ export class UserPreferencesController {
   ) {
     const user = await this.getAuthenticatedUser(request);
     const input = this.validateUpdateBody(body);
-    return this.userPreferencesService.upsertForUser(user, input);
+    return this.withNotificationSettings(await this.userPreferencesService.upsertForUser(user, input));
+  }
+
+  /** Always includes the on/off switch for every notification type, as saved or as implied by older choices. */
+  private withNotificationSettings<T extends object>(preferences: T) {
+    return { ...preferences, notificationSettings: resolveNotificationSettings(preferences as LegacyNotificationFlags) };
   }
 
   private async getAuthenticatedUser(request: AuthenticatedRequest) {
@@ -51,6 +62,7 @@ export class UserPreferencesController {
       'preferredCurrency',
       'incomeRange',
       'notificationPreferences',
+      'notificationSettings',
       'onboardingCompleted',
     ];
     const unsupportedKey = Object.keys(body ?? {}).find((key) => !allowedKeys.includes(key));
@@ -85,6 +97,8 @@ export class UserPreferencesController {
       throw new BadRequestException('Notification preferences must be a list of text values.');
     }
 
+    const notificationSettings = this.validateNotificationSettings(body.notificationSettings);
+
     if (body.onboardingCompleted !== undefined && typeof body.onboardingCompleted !== 'boolean') {
       throw new BadRequestException('Onboarding completed must be true or false.');
     }
@@ -94,7 +108,34 @@ export class UserPreferencesController {
       preferredCurrency: body.preferredCurrency?.trim(),
       incomeRange: typeof body.incomeRange === 'string' ? body.incomeRange.trim() || null : body.incomeRange,
       notificationPreferences: body.notificationPreferences?.map((preference) => preference.trim()).filter(Boolean),
+      notificationSettings,
       onboardingCompleted: body.onboardingCompleted,
     };
+  }
+
+  private validateNotificationSettings(value: unknown): Partial<Record<NotificationType, boolean>> | undefined {
+    if (value === undefined) {
+      return undefined;
+    }
+
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new BadRequestException('Notification settings must be an object of on/off values.');
+    }
+
+    const settings: Partial<Record<NotificationType, boolean>> = {};
+
+    for (const [type, enabled] of Object.entries(value)) {
+      if (!NOTIFICATION_TYPES.includes(type as NotificationType)) {
+        throw new BadRequestException('Unsupported notification type was provided.');
+      }
+
+      if (typeof enabled !== 'boolean') {
+        throw new BadRequestException('Each notification setting must be true or false.');
+      }
+
+      settings[type as NotificationType] = enabled;
+    }
+
+    return settings;
   }
 }

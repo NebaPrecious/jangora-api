@@ -29,6 +29,7 @@ import {
   validateOptionalNote,
   validateUuid,
 } from '../common/input-validators';
+import { NotifyAfter } from '../common/notify-after.decorator';
 import { UserTimeZone } from '../common/time-zone';
 import { ExpenseCategory } from '../expenses/entities/expense.entity';
 import { UserPreferencesService } from '../user-preferences/user-preferences.service';
@@ -133,6 +134,7 @@ export class ChatbotController {
     );
   }
 
+  @NotifyAfter('budget')
   @Post('sessions/:id/messages/:messageId/receipt/save')
   async saveReceipt(
     @Req() request: AuthenticatedRequest,

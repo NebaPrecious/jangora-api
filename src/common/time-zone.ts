@@ -53,12 +53,67 @@ function offsetAt(instant: Date, timeZone: string): number {
   return asUtc - Math.floor(instant.getTime() / 1000) * 1000;
 }
 
-/** The instant the 1st of the given local month starts in `timeZone`. Months outside 1-12 roll over. */
-function startOfLocalMonth(year: number, month: number, timeZone: string): Date {
-  const wallClock = Date.UTC(year, month - 1, 1);
+/** The instant a local calendar day starts in `timeZone`. Months and days outside their range roll over. */
+export function startOfLocalDay(year: number, month: number, day: number, timeZone: string): Date {
+  const wallClock = Date.UTC(year, month - 1, day);
   const firstGuess = wallClock - offsetAt(new Date(wallClock), timeZone);
   // The offset can differ at the real instant (daylight saving), so settle it with a second pass.
   return new Date(wallClock - offsetAt(new Date(firstGuess), timeZone));
+}
+
+function startOfLocalMonth(year: number, month: number, timeZone: string): Date {
+  return startOfLocalDay(year, month, 1, timeZone);
+}
+
+/** True for a real IANA time zone name (unlike resolveTimeZone, which turns anything unknown into UTC). */
+export function isValidTimeZone(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.trim()) {
+    return false;
+  }
+
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value.trim() });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface LocalClock {
+  /** Local calendar date, YYYY-MM-DD. */
+  date: string;
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  /** 0 = Sunday ... 6 = Saturday */
+  weekday: number;
+}
+
+/** What the wall clock reads in `timeZone` at `now`. */
+export function getLocalClock(now: Date, timeZone: string = DEFAULT_TIME_ZONE): LocalClock {
+  const zone = resolveTimeZone(timeZone);
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+  }).formatToParts(now);
+  const get = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+  const year = get('year');
+  const month = get('month');
+  const day = get('day');
+
+  return {
+    date: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+    year,
+    month,
+    day,
+    hour: get('hour'),
+    weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay(),
+  };
 }
 
 /** The calendar month containing `now` for someone in `timeZone`. */

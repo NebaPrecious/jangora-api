@@ -15,6 +15,7 @@ import {
 import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 
+import { NotifyAfter } from '../common/notify-after.decorator';
 import { UserTimeZone } from '../common/time-zone';
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
 import { User } from '../users/entities/user.entity';
@@ -43,6 +44,7 @@ export class ExpensesController {
     private readonly usersService: UsersService,
   ) {}
 
+  @NotifyAfter('budget')
   @Post()
   async createExpense(@Req() request: AuthenticatedRequest, @Body() body: CreateExpenseDto) {
     const user = await this.getAuthenticatedUser(request);
@@ -74,6 +76,7 @@ export class ExpensesController {
     return this.expensesService.findOneForUser(user, this.validateId(id));
   }
 
+  @NotifyAfter('budget')
   @Patch(':id')
   async updateExpense(
     @Req() request: AuthenticatedRequest,

@@ -14,6 +14,7 @@ import {
 import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 
+import { NotifyAfter } from '../common/notify-after.decorator';
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
@@ -59,6 +60,7 @@ export class SavingsController {
     return this.savingsService.findGoalForUser(user, this.validateId(id));
   }
 
+  @NotifyAfter('savings')
   @Patch('goals/:id')
   async updateGoal(@Req() request: AuthenticatedRequest, @Param('id') id: string, @Body() body: UpdateSavingsGoalDto) {
     const user = await this.getAuthenticatedUser(request);
@@ -72,6 +74,7 @@ export class SavingsController {
     return { message: 'Savings goal deleted successfully.' };
   }
 
+  @NotifyAfter('savings')
   @Post('goals/:id/deposits')
   async addGoalDeposit(
     @Req() request: AuthenticatedRequest,
@@ -82,12 +85,14 @@ export class SavingsController {
     return this.savingsService.addDepositForUser(user, this.validateId(id), this.validateDeposit(body));
   }
 
+  @NotifyAfter('savings')
   @Post('goals/:id/complete')
   async completeGoal(@Req() request: AuthenticatedRequest, @Param('id') id: string) {
     const user = await this.getAuthenticatedUser(request);
     return this.savingsService.completeGoalForUser(user, this.validateId(id));
   }
 
+  @NotifyAfter('savings')
   @Post('daily')
   async saveDaily(@Req() request: AuthenticatedRequest, @Body() body: DailySavingsDto) {
     const user = await this.getAuthenticatedUser(request);

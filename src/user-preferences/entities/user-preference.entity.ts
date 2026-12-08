@@ -52,6 +52,10 @@ export class UserPreference {
   @Column({ default: true })
   budgetAlertsEnabled!: boolean;
 
+  /** On/off switch per notification type; null until the user saves their own (see resolveNotificationSettings). */
+  @Column({ type: 'jsonb', nullable: true })
+  notificationSettings!: Partial<Record<string, boolean>> | null;
+
   @Column({ nullable: true })
   quietHoursStart!: string;
 

@@ -42,6 +42,10 @@ export class User {
   @Column({ default: true })
   isActive: boolean;
 
+  /** Last time zone the app reported (X-Timezone), used to send scheduled notifications at local times. */
+  @Column({ type: 'varchar', length: 64, nullable: true, default: null })
+  lastTimeZone: string | null;
+
   @OneToMany(() => Expense, (expense) => expense.user)
   expenses: Expense[];
 

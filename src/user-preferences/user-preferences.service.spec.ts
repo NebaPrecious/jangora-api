@@ -87,4 +87,30 @@ describe('UserPreferencesService', () => {
     expect(preferencesRepository.create).not.toHaveBeenCalled();
     expect(preferencesRepository.save).toHaveBeenCalledWith(existing);
   });
+
+  it('should save notification switches over the ones already in effect and keep the old flags in step', async () => {
+    const existing: any = { dailyExpenseReminder: true, dailySavingsReminder: true, budgetAlertsEnabled: true, notificationSettings: null };
+    preferencesRepository.findOne.mockResolvedValue(existing);
+    preferencesRepository.save.mockImplementation(async (value: any) => value);
+
+    const saved = await service.upsertForUser(user, {
+      notificationSettings: { daily_spending_reminder: false, budget_warning: false, budget_exceeded: false },
+    });
+
+    expect(saved.notificationSettings).toEqual(
+      expect.objectContaining({ daily_spending_reminder: false, budget_warning: false, weekly_digest: true }),
+    );
+    expect(saved.dailyExpenseReminder).toBe(false);
+    expect(saved.dailySavingsReminder).toBe(true);
+    expect(saved.budgetAlertsEnabled).toBe(false);
+    expect(saved.notificationsEnabled).toBe(true);
+  });
+
+  it('should report the switches in effect for a user', async () => {
+    preferencesRepository.findOne.mockResolvedValue({ notificationSettings: { weekly_digest: false } });
+
+    await expect(service.getNotificationSettingsForUser(user)).resolves.toEqual(
+      expect.objectContaining({ weekly_digest: false, goal_achieved: true }),
+    );
+  });
 });

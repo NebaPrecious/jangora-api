@@ -3,6 +3,7 @@ import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
+import { NotifyAfter } from '../common/notify-after.decorator';
 import { UserTimeZone } from '../common/time-zone';
 import { ExpenseCategory } from '../expenses/entities/expense.entity';
 import { User } from '../users/entities/user.entity';
@@ -32,6 +33,7 @@ export class BudgetController {
     return this.budgetService.getCurrentBudgetForUser(user, new Date(), timeZone);
   }
 
+  @NotifyAfter('budget')
   @Patch()
   async updateBudget(
     @Req() request: AuthenticatedRequest,

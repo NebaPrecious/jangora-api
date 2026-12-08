@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
@@ -12,6 +13,8 @@ import { BudgetModule } from './budget/budget.module';
 import { ChatbotModule } from './chatbot/chatbot.module';
 import { ExpensesModule } from './expenses/expenses.module';
 import { IncomeModule } from './income/income.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { NotificationTriggersModule } from './notifications/triggers/notification-triggers.module';
 import { SavingsModule } from './savings/savings.module';
 
 @Module({
@@ -56,6 +59,12 @@ import { SavingsModule } from './savings/savings.module';
     IncomeModule,
 
     BalanceModule,
+
+    ScheduleModule.forRoot(),
+
+    NotificationsModule,
+
+    NotificationTriggersModule,
   ],
 })
 export class AppModule {}

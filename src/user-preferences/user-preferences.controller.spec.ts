@@ -46,9 +46,10 @@ describe('UserPreferencesController', () => {
     usersService.findByFirebaseUid.mockResolvedValue(user);
     userPreferencesService.getForUser.mockResolvedValue(preferences);
 
-    await expect(controller.getMyPreferences({ user: { uid: 'firebase-uid' } } as any)).resolves.toEqual(
-      preferences,
-    );
+    await expect(controller.getMyPreferences({ user: { uid: 'firebase-uid' } } as any)).resolves.toEqual({
+      ...preferences,
+      notificationSettings: expect.objectContaining({ budget_warning: true, weekly_digest: true }),
+    });
     expect(usersService.findByFirebaseUid).toHaveBeenCalledWith('firebase-uid');
     expect(userPreferencesService.getForUser).toHaveBeenCalledWith(user);
   });
@@ -66,14 +67,42 @@ describe('UserPreferencesController', () => {
         notificationPreferences: [],
         onboardingCompleted: true,
       }),
-    ).resolves.toEqual(preferences);
+    ).resolves.toEqual({ ...preferences, notificationSettings: expect.any(Object) });
     expect(userPreferencesService.upsertForUser).toHaveBeenCalledWith(user, {
       primaryGoals: ['Save More'],
       preferredCurrency: 'USD',
       incomeRange: null,
       notificationPreferences: [],
+      notificationSettings: undefined,
       onboardingCompleted: true,
     });
+  });
+
+  it('should accept notification switches for known types and pass them on', async () => {
+    usersService.findByFirebaseUid.mockResolvedValue(user);
+    userPreferencesService.upsertForUser.mockResolvedValue({ user });
+
+    await controller.updateMyPreferences({ user: { uid: 'firebase-uid' } } as any, {
+      notificationSettings: { weekly_digest: false, budget_warning: true },
+    });
+
+    expect(userPreferencesService.upsertForUser).toHaveBeenCalledWith(
+      user,
+      expect.objectContaining({ notificationSettings: { weekly_digest: false, budget_warning: true } }),
+    );
+  });
+
+  it.each([
+    ['an unknown type', { not_a_type: true }],
+    ['a value that is not true or false', { weekly_digest: 'yes' }],
+    ['a list instead of an object', ['weekly_digest']],
+  ])('should reject notification switches with %s', async (_label, notificationSettings) => {
+    usersService.findByFirebaseUid.mockResolvedValue(user);
+
+    await expect(
+      controller.updateMyPreferences({ user: { uid: 'firebase-uid' } } as any, { notificationSettings } as any),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(userPreferencesService.upsertForUser).not.toHaveBeenCalled();
   });
 
   it('should reject malformed preference payloads', async () => {
