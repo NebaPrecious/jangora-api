@@ -3,6 +3,7 @@ import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
+import { UserTimeZone } from '../common/time-zone';
 import { UsersService } from '../users/users.service';
 import { DailyTipService } from './daily-tip.service';
 
@@ -22,14 +23,18 @@ export class InsightsController {
 
   /** `date` is the user's local date (YYYY-MM-DD), so "today" follows their time zone. */
   @Get('daily-tip')
-  async getDailyTip(@Req() request: AuthenticatedRequest, @Query('date') date: unknown) {
+  async getDailyTip(
+    @Req() request: AuthenticatedRequest,
+    @Query('date') date: unknown,
+    @UserTimeZone() timeZone: string,
+  ) {
     const user = await this.usersService.findByFirebaseUid(request.user.uid);
 
     if (!user) {
       throw new NotFoundException('Authenticated user has not been synchronized.');
     }
 
-    return this.dailyTipService.getTipForUser(user, this.validateLocalDate(date));
+    return this.dailyTipService.getTipForUser(user, this.validateLocalDate(date), timeZone);
   }
 
   private validateLocalDate(value: unknown): string {

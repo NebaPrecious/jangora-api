@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { ExpenseCategory } from '../expenses/entities/expense.entity';
+import { DEFAULT_TIME_ZONE, getMonthRange } from '../common/time-zone';
 import { ExpensesService } from '../expenses/expenses.service';
 import { User } from '../users/entities/user.entity';
 import { Budget, CategoryBudgets } from './entities/budget.entity';
@@ -48,12 +49,17 @@ export class BudgetService {
     private readonly expensesService: ExpensesService,
   ) {}
 
-  async getCurrentBudgetForUser(user: User, now = new Date()): Promise<Budget> {
-    return this.getOrCreateCurrentBudget(user, now);
+  async getCurrentBudgetForUser(user: User, now = new Date(), timeZone = DEFAULT_TIME_ZONE): Promise<Budget> {
+    return this.getOrCreateCurrentBudget(user, now, timeZone);
   }
 
-  async upsertCurrentBudgetForUser(user: User, input: BudgetSettingsInput, now = new Date()): Promise<Budget> {
-    const budget = await this.getOrCreateCurrentBudget(user, now);
+  async upsertCurrentBudgetForUser(
+    user: User,
+    input: BudgetSettingsInput,
+    now = new Date(),
+    timeZone = DEFAULT_TIME_ZONE,
+  ): Promise<Budget> {
+    const budget = await this.getOrCreateCurrentBudget(user, now, timeZone);
 
     if (input.totalBudget !== undefined) budget.totalBudget = input.totalBudget;
     if (input.currency !== undefined) budget.currency = input.currency;
@@ -64,10 +70,10 @@ export class BudgetService {
     return this.budgetRepository.save(budget);
   }
 
-  async getEvaluationForUser(user: User, now = new Date()): Promise<BudgetEvaluation> {
+  async getEvaluationForUser(user: User, now = new Date(), timeZone = DEFAULT_TIME_ZONE): Promise<BudgetEvaluation> {
     const [budget, summary] = await Promise.all([
-      this.getOrCreateCurrentBudget(user, now),
-      this.expensesService.getSummaryForUser(user, now),
+      this.getOrCreateCurrentBudget(user, now, timeZone),
+      this.expensesService.getSummaryForUser(user, now, timeZone),
     ]);
 
     const spentByCategory = new Map(summary.spendingByCategory.map((row) => [row.category, row.total]));
@@ -109,9 +115,8 @@ export class BudgetService {
     };
   }
 
-  private async getOrCreateCurrentBudget(user: User, now: Date): Promise<Budget> {
-    const month = now.getUTCMonth() + 1;
-    const year = now.getUTCFullYear();
+  private async getOrCreateCurrentBudget(user: User, now: Date, timeZone: string): Promise<Budget> {
+    const { month, year } = getMonthRange(now, timeZone);
 
     const existing = await this.budgetRepository.findOne({ where: { userId: user.id, month, year } });
 

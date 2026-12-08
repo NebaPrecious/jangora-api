@@ -3,6 +3,7 @@ import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
+import { UserTimeZone } from '../common/time-zone';
 import { UsersService } from '../users/users.service';
 import { BalanceService } from './balance.service';
 
@@ -19,13 +20,13 @@ export class BalanceController {
   ) {}
 
   @Get()
-  async getBalance(@Req() request: AuthenticatedRequest) {
+  async getBalance(@Req() request: AuthenticatedRequest, @UserTimeZone() timeZone: string) {
     const user = await this.usersService.findByFirebaseUid(request.user.uid);
 
     if (!user) {
       throw new NotFoundException('Authenticated user has not been synchronized.');
     }
 
-    return this.balanceService.getOverviewForUser(user);
+    return this.balanceService.getOverviewForUser(user, new Date(), timeZone);
   }
 }

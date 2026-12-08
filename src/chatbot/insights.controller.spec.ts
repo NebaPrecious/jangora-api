@@ -35,18 +35,18 @@ describe('InsightsController', () => {
   it("returns today's tip for the user's local date", async () => {
     dailyTipService.getTipForUser.mockResolvedValue({ date: today, tip: 'Nice.' });
 
-    await expect(controller.getDailyTip(request, today)).resolves.toEqual({ date: today, tip: 'Nice.' });
-    expect(dailyTipService.getTipForUser).toHaveBeenCalledWith(user, today);
+    await expect(controller.getDailyTip(request, today, 'Africa/Douala')).resolves.toEqual({ date: today, tip: 'Nice.' });
+    expect(dailyTipService.getTipForUser).toHaveBeenCalledWith(user, today, 'Africa/Douala');
   });
 
   it('rejects a missing, malformed or far-away date', async () => {
-    await expect(controller.getDailyTip(request, undefined)).rejects.toBeInstanceOf(BadRequestException);
-    await expect(controller.getDailyTip(request, '08/12/2026')).rejects.toBeInstanceOf(BadRequestException);
-    await expect(controller.getDailyTip(request, '2020-01-01')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.getDailyTip(request, undefined, 'Africa/Douala')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.getDailyTip(request, '08/12/2026', 'Africa/Douala')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.getDailyTip(request, '2020-01-01', 'Africa/Douala')).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('404s when the user has not been synchronized', async () => {
     usersService.findByFirebaseUid.mockResolvedValue(null);
-    await expect(controller.getDailyTip(request, today)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(controller.getDailyTip(request, today, 'Africa/Douala')).rejects.toBeInstanceOf(NotFoundException);
   });
 });

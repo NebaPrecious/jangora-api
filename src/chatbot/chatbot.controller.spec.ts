@@ -73,22 +73,22 @@ describe('ChatbotController', () => {
   });
 
   it('rejects an empty message', async () => {
-    await expect(controller.sendMessage(request, id, { content: '   ' })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.sendMessage(request, id, { content: '   ' }, 'Africa/Douala')).rejects.toBeInstanceOf(BadRequestException);
     expect(chatbotService.sendMessageForUser).not.toHaveBeenCalled();
   });
 
   it('rejects a message that is too long', async () => {
-    await expect(controller.sendMessage(request, id, { content: 'a'.repeat(2001) })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.sendMessage(request, id, { content: 'a'.repeat(2001) }, 'Africa/Douala')).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('trims and forwards a valid message', async () => {
     chatbotService.sendMessageForUser.mockResolvedValue({ id: 'msg-id', content: 'Sure!' });
 
-    await expect(controller.sendMessage(request, id, { content: '  How can I save more?  ' })).resolves.toEqual({
+    await expect(controller.sendMessage(request, id, { content: '  How can I save more?  ' }, 'Africa/Douala')).resolves.toEqual({
       id: 'msg-id',
       content: 'Sure!',
     });
-    expect(chatbotService.sendMessageForUser).toHaveBeenCalledWith(user, id, 'How can I save more?');
+    expect(chatbotService.sendMessageForUser).toHaveBeenCalledWith(user, id, 'How can I save more?', 'Africa/Douala');
   });
 
   it('throws when the authenticated user has not been synchronized', async () => {

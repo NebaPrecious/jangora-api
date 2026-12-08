@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { BalanceService } from '../balance/balance.service';
 import { BudgetService } from '../budget/budget.service';
+import { DEFAULT_TIME_ZONE } from '../common/time-zone';
 import { ExpensesService } from '../expenses/expenses.service';
 import { SavingsService } from '../savings/savings.service';
 import { User } from '../users/entities/user.entity';
@@ -23,12 +24,12 @@ export class FinancialContextService {
     private readonly balanceService: BalanceService,
   ) {}
 
-  async buildForUser(user: User): Promise<FinancialContext> {
+  async buildForUser(user: User, timeZone = DEFAULT_TIME_ZONE): Promise<FinancialContext> {
     const [expenseSummary, savingsSummary, budgetEvaluation, balance] = await Promise.all([
-      this.expensesService.getSummaryForUser(user).catch(() => null),
+      this.expensesService.getSummaryForUser(user, new Date(), timeZone).catch(() => null),
       this.savingsService.getSummaryForUser(user).catch(() => null),
-      this.budgetService.getEvaluationForUser(user).catch(() => null),
-      this.balanceService.getOverviewForUser(user).catch(() => null),
+      this.budgetService.getEvaluationForUser(user, new Date(), timeZone).catch(() => null),
+      this.balanceService.getOverviewForUser(user, new Date(), timeZone).catch(() => null),
     ]);
 
     const topCategories = expenseSummary?.spendingByCategory

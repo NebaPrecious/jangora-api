@@ -15,6 +15,7 @@ import {
 import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 
+import { UserTimeZone } from '../common/time-zone';
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
@@ -62,9 +63,9 @@ export class ExpensesController {
   }
 
   @Get('summary')
-  async getExpenseSummary(@Req() request: AuthenticatedRequest) {
+  async getExpenseSummary(@Req() request: AuthenticatedRequest, @UserTimeZone() timeZone: string) {
     const user = await this.getAuthenticatedUser(request);
-    return this.expensesService.getSummaryForUser(user);
+    return this.expensesService.getSummaryForUser(user, new Date(), timeZone);
   }
 
   @Get(':id')

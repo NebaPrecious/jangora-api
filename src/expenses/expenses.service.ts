@@ -2,6 +2,8 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, Repository } from 'typeorm';
 
+import { escapeLikePattern } from '../common/input-validators';
+import { DEFAULT_TIME_ZONE, getMonthRange } from '../common/time-zone';
 import { User } from '../users/entities/user.entity';
 import { Expense, ExpenseCategory, ExpenseRecurrenceType } from './entities/expense.entity';
 
@@ -92,10 +94,12 @@ export class ExpensesService {
     });
   }
 
-  async getSummaryForUser(user: User, now = new Date()) {
-    const currentMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-    const nextMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
-    const previousMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+  async getSummaryForUser(user: User, now = new Date(), timeZone = DEFAULT_TIME_ZONE) {
+    const {
+      start: currentMonthStart,
+      next: nextMonthStart,
+      previous: previousMonthStart,
+    } = getMonthRange(now, timeZone);
 
     const current = await this.expensesRepository
       .createQueryBuilder('expense')
@@ -181,11 +185,12 @@ export class ExpensesService {
 
   private applyFilters(query: ReturnType<Repository<Expense>['createQueryBuilder']>, filters: ExpenseFilters): void {
     if (filters.search) {
+      const pattern = `%${escapeLikePattern(filters.search)}%`;
       query.andWhere(
         new Brackets((qb) => {
-          qb.where('expense.note ILIKE :search', { search: `%${filters.search}%` }).orWhere(
+          qb.where('expense.note ILIKE :search', { search: pattern }).orWhere(
             'expense.category::text ILIKE :search',
-            { search: `%${filters.search}%` },
+            { search: pattern },
           );
         }),
       );

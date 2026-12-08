@@ -29,6 +29,13 @@ describe('ChatbotService', () => {
 
   beforeEach(async () => {
     jest.resetAllMocks();
+    // The receipt save runs inside a transaction; route it back to the repository mock.
+    const manager = {
+      transaction: jest.fn((work: (m: unknown) => unknown) => work(manager)),
+      findOne: jest.fn((_entity: unknown, options: unknown) => messagesRepository.findOne(options)),
+      save: jest.fn((value: unknown) => messagesRepository.save(value)),
+    };
+    (messagesRepository as any).manager = manager;
     configService.get.mockReturnValue('claude-haiku-4-5-20251001');
     expensesService.getSummaryForUser.mockResolvedValue({
       totalSpentThisMonth: 1500,
@@ -335,6 +342,21 @@ describe('ChatbotService', () => {
         }),
       );
       expect(result.message.receiptExpenseId).toBe('expense-id');
+    });
+
+    it('locks the receipt message while saving so it cannot be saved twice at once', async () => {
+      messagesRepository.findOne.mockResolvedValue({
+        id: 'msg-id',
+        receipt: { amount: '4500.00', currency: 'XAF', category: 'Food', date: '2026-12-07', note: null },
+        receiptExpenseId: null,
+      });
+      expensesService.createForUser.mockResolvedValue({ id: 'expense-id' });
+
+      await service.saveReceiptForUser(user, 'session-id', 'msg-id', {});
+
+      expect(messagesRepository.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ lock: { mode: 'pessimistic_write' } }),
+      );
     });
 
     it('refuses to save the same receipt twice', async () => {

@@ -3,6 +3,7 @@ import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
+import { UserTimeZone } from '../common/time-zone';
 import { ExpenseCategory } from '../expenses/entities/expense.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
@@ -26,21 +27,25 @@ export class BudgetController {
   ) {}
 
   @Get()
-  async getBudget(@Req() request: AuthenticatedRequest) {
+  async getBudget(@Req() request: AuthenticatedRequest, @UserTimeZone() timeZone: string) {
     const user = await this.getAuthenticatedUser(request);
-    return this.budgetService.getCurrentBudgetForUser(user);
+    return this.budgetService.getCurrentBudgetForUser(user, new Date(), timeZone);
   }
 
   @Patch()
-  async updateBudget(@Req() request: AuthenticatedRequest, @Body() body: BudgetSettingsDto) {
+  async updateBudget(
+    @Req() request: AuthenticatedRequest,
+    @Body() body: BudgetSettingsDto,
+    @UserTimeZone() timeZone: string,
+  ) {
     const user = await this.getAuthenticatedUser(request);
-    return this.budgetService.upsertCurrentBudgetForUser(user, this.validateSettings(body));
+    return this.budgetService.upsertCurrentBudgetForUser(user, this.validateSettings(body), new Date(), timeZone);
   }
 
   @Get('evaluation')
-  async getEvaluation(@Req() request: AuthenticatedRequest) {
+  async getEvaluation(@Req() request: AuthenticatedRequest, @UserTimeZone() timeZone: string) {
     const user = await this.getAuthenticatedUser(request);
-    return this.budgetService.getEvaluationForUser(user);
+    return this.budgetService.getEvaluationForUser(user, new Date(), timeZone);
   }
 
   private async getAuthenticatedUser(request: AuthenticatedRequest): Promise<User> {

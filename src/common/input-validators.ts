@@ -102,3 +102,8 @@ export function rejectUnknownKeys(body: object | null | undefined, allowed: read
 export function toMoneyNumber(value?: string | number | null): number {
   return Number(Number(value ?? 0).toFixed(2));
 }
+
+/** Escapes `\`, `%` and `_` so user text is matched literally inside a Postgres LIKE/ILIKE pattern. */
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}

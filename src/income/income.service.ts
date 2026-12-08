@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, Repository } from 'typeorm';
 
+import { escapeLikePattern } from '../common/input-validators';
 import { User } from '../users/entities/user.entity';
 import { Income, IncomeRecurrenceType, IncomeSource } from './entities/income.entity';
 
@@ -67,11 +68,12 @@ export class IncomeService {
       .take(filters.limit);
 
     if (filters.search) {
+      const pattern = `%${escapeLikePattern(filters.search)}%`;
       query.andWhere(
         new Brackets((qb) => {
-          qb.where('income.note ILIKE :search', { search: `%${filters.search}%` }).orWhere(
+          qb.where('income.note ILIKE :search', { search: pattern }).orWhere(
             'income.source::text ILIKE :search',
-            { search: `%${filters.search}%` },
+            { search: pattern },
           );
         }),
       );

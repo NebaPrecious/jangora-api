@@ -92,6 +92,14 @@ describe('ExpensesController', () => {
     }));
   });
 
+  it("forwards the user's time zone to the expense summary", async () => {
+    expensesService.getSummaryForUser.mockResolvedValue({ totalSpentThisMonth: 0 });
+
+    await controller.getExpenseSummary({ user: { uid: 'firebase-uid' } } as any, 'America/New_York');
+
+    expect(expensesService.getSummaryForUser).toHaveBeenCalledWith(user, expect.any(Date), 'America/New_York');
+  });
+
   it('returns recent and summary for the authenticated user', async () => {
     expensesService.findRecentForUser.mockResolvedValue([{ id: 'one' }]);
     expensesService.getSummaryForUser.mockResolvedValue({ totalSpentThisMonth: 1000 });
@@ -99,7 +107,7 @@ describe('ExpensesController', () => {
     await expect(controller.getRecentExpenses({ user: { uid: 'firebase-uid' } } as any)).resolves.toEqual([
       { id: 'one' },
     ]);
-    await expect(controller.getExpenseSummary({ user: { uid: 'firebase-uid' } } as any)).resolves.toEqual({
+    await expect(controller.getExpenseSummary({ user: { uid: 'firebase-uid' } } as any, 'Africa/Douala')).resolves.toEqual({
       totalSpentThisMonth: 1000,
     });
   });

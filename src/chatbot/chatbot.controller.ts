@@ -29,6 +29,7 @@ import {
   validateOptionalNote,
   validateUuid,
 } from '../common/input-validators';
+import { UserTimeZone } from '../common/time-zone';
 import { ExpenseCategory } from '../expenses/entities/expense.entity';
 import { UserPreferencesService } from '../user-preferences/user-preferences.service';
 import { ChatbotService, ReceiptImageType, ReceiptSaveInput } from './chatbot.service';
@@ -86,9 +87,19 @@ export class ChatbotController {
   }
 
   @Post('sessions/:id/messages')
-  async sendMessage(@Req() request: AuthenticatedRequest, @Param('id') id: string, @Body() body: SendMessageDto) {
+  async sendMessage(
+    @Req() request: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() body: SendMessageDto,
+    @UserTimeZone() timeZone: string,
+  ) {
     const user = await this.getAuthenticatedUser(request);
-    return this.chatbotService.sendMessageForUser(user, this.validateId(id), this.validateContent(body.content));
+    return this.chatbotService.sendMessageForUser(
+      user,
+      this.validateId(id),
+      this.validateContent(body.content),
+      timeZone,
+    );
   }
 
   @Post('sessions/:id/receipt')

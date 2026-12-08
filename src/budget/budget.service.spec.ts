@@ -42,6 +42,31 @@ describe('BudgetService', () => {
     );
   });
 
+  it("uses the user's own calendar month, not the UTC month, to find the current budget", async () => {
+    const lateNovemberUtc = new Date('2026-11-30T23:30:00.000Z');
+    budgetRepository.findOne.mockResolvedValue({ id: 'budget-id' });
+
+    await service.getCurrentBudgetForUser(user, lateNovemberUtc);
+    expect(budgetRepository.findOne).toHaveBeenLastCalledWith({ where: { userId: user.id, month: 11, year: 2026 } });
+
+    // Already 1 December in Douala (UTC+1).
+    await service.getCurrentBudgetForUser(user, lateNovemberUtc, 'Africa/Douala');
+    expect(budgetRepository.findOne).toHaveBeenLastCalledWith({ where: { userId: user.id, month: 12, year: 2026 } });
+  });
+
+  it('passes the time zone on to the expense summary when evaluating the budget', async () => {
+    budgetRepository.findOne.mockResolvedValue({
+      month: 12, year: 2026, currency: 'XAF', totalBudget: '0.00', categoryBudgets: {},
+    });
+    expensesService.getSummaryForUser.mockResolvedValue({
+      totalSpentThisMonth: 0, spendingByCategory: [], previousMonthTotal: 0, monthOverMonthChange: 0, transactionCountThisMonth: 0,
+    });
+
+    await service.getEvaluationForUser(user, now, 'Africa/Douala');
+
+    expect(expensesService.getSummaryForUser).toHaveBeenCalledWith(user, now, 'Africa/Douala');
+  });
+
   it('returns the existing budget for the current month without creating another one', async () => {
     const existing = { userId: user.id, month: 7, year: 2026, totalBudget: '500.00', currency: 'XAF', categoryBudgets: {} };
     budgetRepository.findOne.mockResolvedValue(existing);

@@ -71,6 +71,41 @@ describe('BalanceService', () => {
     expect(result.balances[1]).toEqual(expect.objectContaining({ currency: 'USD', available: 50 }));
   });
 
+  it("counts 'this month' from the start of the user's own month", async () => {
+    const monthStarts: Date[] = [];
+    const recordingBuilder = () => {
+      const qb: any = {};
+      ['select', 'addSelect', 'groupBy'].forEach((name) => (qb[name] = jest.fn(() => qb)));
+      qb.andWhere = jest.fn((condition: string, params?: { from?: Date }) => {
+        if (params?.from) monthStarts.push(params.from);
+        return qb;
+      });
+      qb.getRawMany = jest.fn(async () => []);
+      return qb;
+    };
+    const repository = { createQueryBuilder: recordingBuilder };
+    const module = await Test.createTestingModule({
+      providers: [
+        BalanceService,
+        { provide: getRepositoryToken(Income), useValue: repository },
+        { provide: getRepositoryToken(Expense), useValue: repository },
+        { provide: getRepositoryToken(SavingsGoal), useValue: repository },
+        { provide: getRepositoryToken(DailySavings), useValue: repository },
+        { provide: UserPreferencesService, useValue: { getForUser: jest.fn().mockResolvedValue({ preferredCurrency: 'XAF' }) } },
+      ],
+    }).compile();
+
+    // 23:30 UTC on 30 Nov is already December in Douala (UTC+1).
+    await module
+      .get(BalanceService)
+      .getOverviewForUser({ id: 'user-id' } as any, new Date('2026-11-30T23:30:00.000Z'), 'Africa/Douala');
+
+    expect(monthStarts.map((date) => date.toISOString())).toEqual([
+      '2026-11-30T23:00:00.000Z',
+      '2026-11-30T23:00:00.000Z',
+    ]);
+  });
+
   it('always lists the preferred currency first, even with no entries in it', async () => {
     const service = await build(
       { income: [{ currency: 'XAF', total: '10' }], expenses: [], goals: [], loose: [], incomeMonth: [], expensesMonth: [] },

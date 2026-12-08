@@ -6,6 +6,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 
 import { Expense, ExpenseCategory } from '../expenses/entities/expense.entity';
 import { ExpensesService } from '../expenses/expenses.service';
+import { DEFAULT_TIME_ZONE } from '../common/time-zone';
 import { DEFAULT_ANTHROPIC_MODEL } from '../config/anthropic.config';
 import { User } from '../users/entities/user.entity';
 import { ChatMessage, ChatMessageRole, ReceiptDraft } from './entities/chat-message.entity';
@@ -138,6 +139,7 @@ export class ChatbotService {
     user: User,
     sessionId: string,
     content: string,
+    timeZone = DEFAULT_TIME_ZONE,
   ): Promise<{ message: ChatMessage; session: ChatSession }> {
     const session = await this.findOwnedSession(user, sessionId);
 
@@ -158,7 +160,7 @@ export class ChatbotService {
     session.updatedAt = new Date();
     const updatedSession = await this.sessionsRepository.save(session);
 
-    const replyText = await this.generateReply(user, session);
+    const replyText = await this.generateReply(user, session, timeZone);
 
     const message = await this.messagesRepository.save(
       this.messagesRepository.create({
@@ -184,10 +186,10 @@ export class ChatbotService {
     return session;
   }
 
-  private async generateReply(user: User, session: ChatSession): Promise<string> {
+  private async generateReply(user: User, session: ChatSession, timeZone: string): Promise<string> {
     try {
       const [systemPrompt, history] = await Promise.all([
-        this.buildSystemPrompt(user),
+        this.buildSystemPrompt(user, timeZone),
         this.buildHistory(session),
       ]);
 
@@ -283,33 +285,39 @@ export class ChatbotService {
     changes: ReceiptSaveInput,
   ): Promise<{ message: ChatMessage; expense: Expense }> {
     await this.findOwnedSession(user, sessionId);
-    const message = await this.messagesRepository.findOne({
-      where: { id: messageId, sessionId, userId: user.id },
+
+    // The message row stays locked until the expense is saved, so two requests for the same
+    // receipt (two devices, a retry) run one after the other and the second sees it as saved.
+    return this.messagesRepository.manager.transaction(async (manager) => {
+      const message = await manager.findOne(ChatMessage, {
+        where: { id: messageId, sessionId, userId: user.id },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (!message?.receipt) {
+        throw new NotFoundException('Receipt was not found.');
+      }
+
+      if (message.receiptExpenseId) {
+        throw new ConflictException('This receipt has already been saved.');
+      }
+
+      const draft = message.receipt;
+      const expense = await this.expensesService.createForUser(user, {
+        amount: changes.amount ?? draft.amount,
+        currency: changes.currency ?? draft.currency,
+        category: (changes.category ?? draft.category) as ExpenseCategory,
+        date: changes.date ?? new Date(`${draft.date}T12:00:00`),
+        note: changes.note !== undefined ? changes.note : draft.note,
+        isRecurring: false,
+        recurrenceType: null,
+      });
+
+      message.receiptExpenseId = expense.id;
+      const savedMessage = await manager.save(message);
+
+      return { message: savedMessage, expense };
     });
-
-    if (!message?.receipt) {
-      throw new NotFoundException('Receipt was not found.');
-    }
-
-    if (message.receiptExpenseId) {
-      throw new ConflictException('This receipt has already been saved.');
-    }
-
-    const draft = message.receipt;
-    const expense = await this.expensesService.createForUser(user, {
-      amount: changes.amount ?? draft.amount,
-      currency: changes.currency ?? draft.currency,
-      category: (changes.category ?? draft.category) as ExpenseCategory,
-      date: changes.date ?? new Date(`${draft.date}T12:00:00`),
-      note: changes.note !== undefined ? changes.note : draft.note,
-      isRecurring: false,
-      recurrenceType: null,
-    });
-
-    message.receiptExpenseId = expense.id;
-    const savedMessage = await this.messagesRepository.save(message);
-
-    return { message: savedMessage, expense };
   }
 
   private async readReceipt(image: ReceiptImage, defaultCurrency: string): Promise<ReceiptDraft | null> {
@@ -365,8 +373,8 @@ export class ChatbotService {
     return { amount: input.amount.toFixed(2), currency, category, date, note: merchant };
   }
 
-  private async buildSystemPrompt(user: User): Promise<string> {
-    const context = await this.financialContextService.buildForUser(user);
+  private async buildSystemPrompt(user: User, timeZone: string): Promise<string> {
+    const context = await this.financialContextService.buildForUser(user, timeZone);
 
     return [
       "You are Jangora's in-app financial assistant. Be warm, concise, and practical.",

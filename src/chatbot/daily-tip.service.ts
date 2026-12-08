@@ -5,6 +5,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { Repository } from 'typeorm';
 
 import { DEFAULT_ANTHROPIC_MODEL } from '../config/anthropic.config';
+import { DEFAULT_TIME_ZONE } from '../common/time-zone';
 import { User } from '../users/entities/user.entity';
 import { ANTHROPIC_CLIENT } from './anthropic-client.provider';
 import { DailyTip } from './entities/daily-tip.entity';
@@ -28,14 +29,18 @@ export class DailyTipService {
    * Returns today's tip, writing it with Claude the first time it is asked for.
    * Returns null when the user has no data yet or the tip can't be written; Home then hides the card.
    */
-  async getTipForUser(user: User, date: string): Promise<{ date: string; tip: string | null }> {
+  async getTipForUser(
+    user: User,
+    date: string,
+    timeZone = DEFAULT_TIME_ZONE,
+  ): Promise<{ date: string; tip: string | null }> {
     const existing = await this.tipsRepository.findOne({ where: { userId: user.id, date } });
 
     if (existing) {
       return { date, tip: existing.content };
     }
 
-    const context = await this.financialContextService.buildForUser(user);
+    const context = await this.financialContextService.buildForUser(user, timeZone);
 
     if (!context.hasData) {
       return { date, tip: null };

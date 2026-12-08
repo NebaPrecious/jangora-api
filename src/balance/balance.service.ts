@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, SelectQueryBuilder, ObjectLiteral } from 'typeorm';
 
 import { toMoneyNumber } from '../common/input-validators';
+import { DEFAULT_TIME_ZONE, getMonthRange } from '../common/time-zone';
 import { Expense } from '../expenses/entities/expense.entity';
 import { Income } from '../income/entities/income.entity';
 import { DailySavings } from '../savings/entities/daily-savings.entity';
@@ -39,9 +40,8 @@ export class BalanceService {
     private readonly userPreferencesService: UserPreferencesService,
   ) {}
 
-  async getOverviewForUser(user: User, now = new Date()): Promise<BalanceOverview> {
-    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-    const nextMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  async getOverviewForUser(user: User, now = new Date(), timeZone = DEFAULT_TIME_ZONE): Promise<BalanceOverview> {
+    const { start: monthStart, next: nextMonthStart } = getMonthRange(now, timeZone);
 
     const [preferences, income, expenses, goalSavings, looseSavings, incomeThisMonth, expensesThisMonth] =
       await Promise.all([

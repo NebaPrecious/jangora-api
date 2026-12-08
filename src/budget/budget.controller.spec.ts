@@ -42,17 +42,17 @@ describe('BudgetController', () => {
   it('returns the current budget for the authenticated user', async () => {
     budgetService.getCurrentBudgetForUser.mockResolvedValue({ id: 'budget-id', userId: user.id });
 
-    await expect(controller.getBudget(request)).resolves.toEqual({ id: 'budget-id', userId: user.id });
+    await expect(controller.getBudget(request, 'Africa/Douala')).resolves.toEqual({ id: 'budget-id', userId: user.id });
     expect(usersService.findByFirebaseUid).toHaveBeenCalledWith('firebase-uid');
   });
 
   it('rejects an update with no fields', async () => {
-    await expect(controller.updateBudget(request, {})).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.updateBudget(request, {}, 'Africa/Douala')).rejects.toBeInstanceOf(BadRequestException);
     expect(budgetService.upsertCurrentBudgetForUser).not.toHaveBeenCalled();
   });
 
   it('rejects an unsupported field', async () => {
-    await expect(controller.updateBudget(request, { totalBudget: 100, notReal: true } as any)).rejects.toBeInstanceOf(
+    await expect(controller.updateBudget(request, { totalBudget: 100, notReal: true } as any, 'Africa/Douala')).rejects.toBeInstanceOf(
       BadRequestException,
     );
   });
@@ -65,35 +65,40 @@ describe('BudgetController', () => {
         totalBudget: 500,
         currency: 'xaf',
         categoryBudgets: { Food: 100, Transport: '50.5' },
-      }),
+      }, 'Africa/Douala'),
     ).resolves.toEqual({ id: 'budget-id' });
 
-    expect(budgetService.upsertCurrentBudgetForUser).toHaveBeenCalledWith(user, {
-      totalBudget: '500.00',
-      currency: 'XAF',
-      categoryBudgets: { Food: '100.00', Transport: '50.50' },
-    });
+    expect(budgetService.upsertCurrentBudgetForUser).toHaveBeenCalledWith(
+      user,
+      {
+        totalBudget: '500.00',
+        currency: 'XAF',
+        categoryBudgets: { Food: '100.00', Transport: '50.50' },
+      },
+      expect.any(Date),
+      'Africa/Douala',
+    );
   });
 
   it('rejects an invalid category in categoryBudgets', async () => {
     await expect(
-      controller.updateBudget(request, { categoryBudgets: { NotACategory: 10 } } as any),
+      controller.updateBudget(request, { categoryBudgets: { NotACategory: 10 } } as any, 'Africa/Douala'),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('rejects a negative budget amount', async () => {
-    await expect(controller.updateBudget(request, { totalBudget: -5 })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.updateBudget(request, { totalBudget: -5 }, 'Africa/Douala')).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('returns the budget evaluation for the authenticated user', async () => {
     budgetService.getEvaluationForUser.mockResolvedValue({ status: 'on-track', categories: [] });
 
-    await expect(controller.getEvaluation(request)).resolves.toEqual({ status: 'on-track', categories: [] });
+    await expect(controller.getEvaluation(request, 'Africa/Douala')).resolves.toEqual({ status: 'on-track', categories: [] });
   });
 
   it('throws when the authenticated user has not been synchronized', async () => {
     usersService.findByFirebaseUid.mockResolvedValue(null);
 
-    await expect(controller.getBudget(request)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(controller.getBudget(request, 'Africa/Douala')).rejects.toBeInstanceOf(NotFoundException);
   });
 });
