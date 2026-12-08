@@ -7,7 +7,7 @@ describe('BudgetReportsService', () => {
   // Thursday 3 December 2026.
   const now = new Date('2026-12-03T10:00:00Z');
   const budgetRepository = { findOne: jest.fn(), find: jest.fn() };
-  const budgetService = { resolveCurrency: jest.fn() };
+  const budgetService = { resolveCurrency: jest.fn(), languageFor: jest.fn() };
   const expensesService = { getSpendingForPeriod: jest.fn() };
   let service: BudgetReportsService;
 
@@ -17,6 +17,7 @@ describe('BudgetReportsService', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     budgetService.resolveCurrency.mockImplementation(async (_user: unknown, currency?: string) => currency ?? 'XAF');
+    budgetService.languageFor.mockResolvedValue('en');
     budgetRepository.find.mockResolvedValue([]);
     expensesService.getSpendingForPeriod.mockResolvedValue(spending(0));
     service = new BudgetReportsService(budgetRepository as any, budgetService as any, expensesService as any);
@@ -48,6 +49,16 @@ describe('BudgetReportsService', () => {
 
       expect(report).toEqual(expect.objectContaining({ from: '2026-12-01', to: '2026-12-31', hasBudget: false, totalBudget: 0 }));
       expect(expensesService.getSpendingForPeriod).toHaveBeenCalledWith(user, new Date('2026-12-01T00:00:00Z'), new Date('2027-01-01T00:00:00Z'), 'XAF');
+    });
+
+    it("writes the suggestions in the user's language", async () => {
+      budgetService.languageFor.mockResolvedValue('fr');
+      budgetRepository.findOne.mockResolvedValue(budget(2026, 11, '100000.00', { Food: '30000.00' }));
+      expensesService.getSpendingForPeriod.mockResolvedValue(spending(80000, { Food: 35000 }));
+
+      const report = await service.getMonthlyReport(user, '2026-11', now);
+
+      expect(report.suggestions[0]).toContain('budget Alimentation');
     });
 
     it('reports only the requested currency', async () => {

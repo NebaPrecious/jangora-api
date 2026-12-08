@@ -8,7 +8,7 @@ describe('NotificationSchedulerService', () => {
   const expensesRepository = { createQueryBuilder: jest.fn() };
   const savingsRepository = { exists: jest.fn() };
   const notificationsService = { notify: jest.fn() };
-  const userPreferencesService = { getNotificationSettingsForUser: jest.fn(), findByUser: jest.fn() };
+  const userPreferencesService = { getNotificationSettingsForUser: jest.fn(), findByUser: jest.fn(), getLanguageForUser: jest.fn() };
   const periodSummaryService = { summarise: jest.fn() };
   let service: NotificationSchedulerService;
 
@@ -25,6 +25,7 @@ describe('NotificationSchedulerService', () => {
     savingsRepository.exists.mockResolvedValue(false);
     userPreferencesService.getNotificationSettingsForUser.mockResolvedValue(resolveNotificationSettings(null));
     userPreferencesService.findByUser.mockResolvedValue({ preferredCurrency: 'xaf' });
+    userPreferencesService.getLanguageForUser.mockResolvedValue('en');
     periodSummaryService.summarise.mockResolvedValue({ spent: 0, expenseCount: 0, income: 0, topCategory: null });
     service = new NotificationSchedulerService(
       usersRepository as any,

@@ -11,6 +11,7 @@ import { ChatbotService } from './chatbot.service';
 import { ChatMessage, ChatMessageRole } from './entities/chat-message.entity';
 import { ChatSession } from './entities/chat-session.entity';
 import { ANTHROPIC_CLIENT } from './anthropic-client.provider';
+import { UserPreferencesService } from '../user-preferences/user-preferences.service';
 import { FinancialContextService } from './financial-context.service';
 
 describe('ChatbotService', () => {
@@ -22,6 +23,7 @@ describe('ChatbotService', () => {
 
   const expensesService = { getSummaryForUser: jest.fn(), createForUser: jest.fn() };
   const balanceService = { getOverviewForUser: jest.fn() };
+  const userPreferencesService = { getLanguageForUser: jest.fn() };
   const savingsService = { getSummaryForUser: jest.fn() };
   const budgetService = { getEvaluationForUser: jest.fn() };
   const configService = { get: jest.fn() };
@@ -29,6 +31,7 @@ describe('ChatbotService', () => {
 
   beforeEach(async () => {
     jest.resetAllMocks();
+    userPreferencesService.getLanguageForUser.mockResolvedValue('en');
     // The receipt save runs inside a transaction; route it back to the repository mock.
     const manager = {
       transaction: jest.fn((work: (m: unknown) => unknown) => work(manager)),
@@ -85,6 +88,7 @@ describe('ChatbotService', () => {
         ChatbotService,
         FinancialContextService,
         { provide: BalanceService, useValue: balanceService },
+        { provide: UserPreferencesService, useValue: userPreferencesService },
         { provide: getRepositoryToken(ChatSession), useValue: sessionsRepository },
         { provide: getRepositoryToken(ChatMessage), useValue: messagesRepository },
         { provide: ExpensesService, useValue: expensesService },
@@ -177,6 +181,28 @@ describe('ChatbotService', () => {
 
     expect(result.message.role).toBe(ChatMessageRole.BOT);
     expect(result.message.content).toContain('trouble reaching');
+  });
+
+  it('greets, replies and apologises in French for a French user', async () => {
+    userPreferencesService.getLanguageForUser.mockResolvedValue('fr');
+    const session = { id: 'session-id', userId: user.id, title: 'New chat' };
+    sessionsRepository.create.mockReturnValue(session);
+    sessionsRepository.findOne.mockResolvedValue(session);
+    sessionsRepository.save.mockResolvedValue(session);
+    messagesRepository.create.mockImplementation((value: any) => value);
+    messagesRepository.save.mockImplementation(async (value: any) => ({ id: 'msg-id', ...value }));
+    messagesRepository.find.mockResolvedValue([]);
+
+    const created = await service.createSessionForUser(user);
+    expect(created.messages[0].content).toContain('assistant IA Jangora');
+
+    anthropic.messages.create.mockResolvedValue({ content: [{ type: 'text', text: 'Bien sûr.' }] });
+    await service.sendMessageForUser(user, 'session-id', 'Bonjour');
+    expect(anthropic.messages.create.mock.calls[0][0].system).toContain('Always write your reply in French');
+
+    anthropic.messages.create.mockRejectedValue(new Error('down'));
+    const failed = await service.sendMessageForUser(user, 'session-id', 'Encore');
+    expect(failed.message.content).toContain('réessayer');
   });
 
   it('does not overwrite the title once a chat already has one', async () => {

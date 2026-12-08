@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Get, NotFoundException, Put, Req
 import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
+import { isLanguage, LANGUAGES, resolveLanguage } from '../common/language';
 import { UsersService } from '../users/users.service';
 import {
   LegacyNotificationFlags,
@@ -43,7 +44,12 @@ export class UserPreferencesController {
 
   /** Always includes the on/off switch for every notification type, as saved or as implied by older choices. */
   private withNotificationSettings<T extends object>(preferences: T) {
-    return { ...preferences, notificationSettings: resolveNotificationSettings(preferences as LegacyNotificationFlags) };
+    return {
+      ...preferences,
+      // Always 'en' or 'fr', even for rows saved before language choice (which hold "English").
+      language: resolveLanguage((preferences as { language?: unknown }).language),
+      notificationSettings: resolveNotificationSettings(preferences as LegacyNotificationFlags),
+    };
   }
 
   private async getAuthenticatedUser(request: AuthenticatedRequest) {
@@ -60,6 +66,7 @@ export class UserPreferencesController {
     const allowedKeys = [
       'primaryGoals',
       'preferredCurrency',
+      'language',
       'incomeRange',
       'notificationPreferences',
       'notificationSettings',
@@ -85,6 +92,10 @@ export class UserPreferencesController {
       throw new BadRequestException('Preferred currency is required.');
     }
 
+    if (body.language !== undefined && !isLanguage(body.language)) {
+      throw new BadRequestException(`Language must be one of: ${LANGUAGES.join(', ')}.`);
+    }
+
     if (body.incomeRange !== undefined && body.incomeRange !== null && typeof body.incomeRange !== 'string') {
       throw new BadRequestException('Income range must be text or empty.');
     }
@@ -106,6 +117,7 @@ export class UserPreferencesController {
     return {
       primaryGoals: body.primaryGoals?.map((goal) => goal.trim()).filter(Boolean),
       preferredCurrency: body.preferredCurrency?.trim(),
+      language: body.language,
       incomeRange: typeof body.incomeRange === 'string' ? body.incomeRange.trim() || null : body.incomeRange,
       notificationPreferences: body.notificationPreferences?.map((preference) => preference.trim()).filter(Boolean),
       notificationSettings,

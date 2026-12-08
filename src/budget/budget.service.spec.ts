@@ -13,7 +13,7 @@ describe('BudgetService', () => {
   const now = new Date('2026-07-15T00:00:00.000Z');
   const budgetRepository = createRepositoryMock();
   const expensesService = { getSpendingForPeriod: jest.fn() };
-  const userPreferencesService = { getForUser: jest.fn() };
+  const userPreferencesService = { getForUser: jest.fn(), getLanguageForUser: jest.fn() };
 
   const spending = (total: number, byCategory: Record<string, number> = {}) => ({
     total,
@@ -23,6 +23,7 @@ describe('BudgetService', () => {
   beforeEach(async () => {
     jest.resetAllMocks();
     userPreferencesService.getForUser.mockResolvedValue({ preferredCurrency: 'XAF' });
+    userPreferencesService.getLanguageForUser.mockResolvedValue('en');
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -190,6 +191,20 @@ describe('BudgetService', () => {
         expect.objectContaining({ budget: 50, spent: 40, status: 'warning' }),
       );
       expect(evaluation.suggestions.some((message) => message.includes('Food'))).toBe(true);
+    });
+
+    it("writes the suggestions in the user's language", async () => {
+      userPreferencesService.getLanguageForUser.mockResolvedValue('fr');
+      budgetRepository.findOne.mockResolvedValue({
+        month: 7, year: 2026, totalBudget: '1000.00', currency: 'XAF', categoryBudgets: { Food: '100.00' }, carryOverEnabled: false,
+      });
+      expensesService.getSpendingForPeriod.mockResolvedValue(spending(120, { Food: 120 }));
+
+      const evaluation = await service.getEvaluationForUser(user, now);
+
+      expect(evaluation.suggestions).toContain(
+        'Vous avez dépassé votre budget Alimentation de 20 %. Pensez à réduire vos dépenses dans cette catégorie.',
+      );
     });
 
     it('omits categories with no budget set', async () => {

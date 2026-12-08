@@ -5,8 +5,11 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { Repository } from 'typeorm';
 
 import { DEFAULT_ANTHROPIC_MODEL } from '../config/anthropic.config';
+import { Language } from '../common/language';
 import { DEFAULT_TIME_ZONE } from '../common/time-zone';
+import { UserPreferencesService } from '../user-preferences/user-preferences.service';
 import { User } from '../users/entities/user.entity';
+import { languageInstruction } from './chat-messages';
 import { ANTHROPIC_CLIENT } from './anthropic-client.provider';
 import { DailyTip } from './entities/daily-tip.entity';
 import { FinancialContextService } from './financial-context.service';
@@ -21,6 +24,7 @@ export class DailyTipService {
     @InjectRepository(DailyTip)
     private readonly tipsRepository: Repository<DailyTip>,
     private readonly financialContextService: FinancialContextService,
+    private readonly userPreferencesService: UserPreferencesService,
     private readonly configService: ConfigService,
     @Inject(ANTHROPIC_CLIENT) private readonly anthropic: Anthropic,
   ) {}
@@ -46,7 +50,8 @@ export class DailyTipService {
       return { date, tip: null };
     }
 
-    const content = await this.writeTip(context.text);
+    const language = await this.userPreferencesService.getLanguageForUser(user);
+    const content = await this.writeTip(context.text, language);
 
     if (!content) {
       return { date, tip: null };
@@ -65,7 +70,7 @@ export class DailyTipService {
     return { date, tip: saved?.content ?? content };
   }
 
-  private async writeTip(contextText: string): Promise<string | null> {
+  private async writeTip(contextText: string, language: Language): Promise<string | null> {
     try {
       const response = await this.anthropic.messages.create({
         model: this.configService.get<string>('anthropic.model') || DEFAULT_ANTHROPIC_MODEL,
@@ -75,6 +80,7 @@ export class DailyTipService {
           'Write ONE tip of at most two short sentences (under 220 characters), based on the account data below.',
           'Be warm, specific and encouraging, never guilt-tripping. Mention a real number from the data when it helps.',
           'Never invent numbers that are not in the data. No greeting, no emoji, no quotation marks, no markdown.',
+          languageInstruction(language),
           '',
           contextText,
         ].join('\n'),

@@ -79,7 +79,10 @@ export class BudgetService {
   ): Promise<BudgetEvaluation> {
     const budget = await this.getOrCreateCurrentBudget(user, now, timeZone, await this.resolveCurrency(user, currency));
     const range = getMonthRange(now, timeZone);
-    const spending = await this.expensesService.getSpendingForPeriod(user, range.start, range.next, budget.currency);
+    const [spending, language] = await Promise.all([
+      this.expensesService.getSpendingForPeriod(user, range.start, range.next, budget.currency),
+      this.userPreferencesService.getLanguageForUser(user),
+    ]);
 
     const figures = evaluateBudget({
       currency: budget.currency,
@@ -87,6 +90,7 @@ export class BudgetService {
       categoryBudgets: budget.categoryBudgets,
       totalSpent: spending.total,
       spentByCategory: spending.byCategory,
+      language,
     });
 
     return { month: budget.month, year: budget.year, carryOverEnabled: budget.carryOverEnabled, ...figures };
@@ -107,6 +111,11 @@ export class BudgetService {
       .sort();
 
     return { preferredCurrency: preferred, currencies: [preferred, ...others] };
+  }
+
+  /** The language this user's server-written texts (budget tips, reports) use. */
+  async languageFor(user: User) {
+    return this.userPreferencesService.getLanguageForUser(user);
   }
 
   async resolveCurrency(user: User, currency?: string): Promise<string> {

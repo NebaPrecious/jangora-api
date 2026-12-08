@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
+import { UserPreferencesService } from '../user-preferences/user-preferences.service';
 import { ANTHROPIC_CLIENT } from './anthropic-client.provider';
 import { DailyTipService } from './daily-tip.service';
 import { DailyTip } from './entities/daily-tip.entity';
@@ -13,18 +14,21 @@ describe('DailyTipService', () => {
   const insertChain = { insert: jest.fn(), into: jest.fn(), values: jest.fn(), orIgnore: jest.fn(), execute: jest.fn() };
   const tipsRepository = { findOne: jest.fn(), createQueryBuilder: jest.fn() };
   const financialContextService = { buildForUser: jest.fn() };
+  const userPreferencesService = { getLanguageForUser: jest.fn() };
   const anthropic = { messages: { create: jest.fn() } };
 
   beforeEach(async () => {
     jest.resetAllMocks();
     Object.values(insertChain).forEach((fn) => fn.mockReturnValue(insertChain));
     tipsRepository.createQueryBuilder.mockReturnValue(insertChain);
+    userPreferencesService.getLanguageForUser.mockResolvedValue('en');
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         DailyTipService,
         { provide: getRepositoryToken(DailyTip), useValue: tipsRepository },
         { provide: FinancialContextService, useValue: financialContextService },
+        { provide: UserPreferencesService, useValue: userPreferencesService },
         { provide: ConfigService, useValue: { get: jest.fn().mockReturnValue('test-model') } },
         { provide: ANTHROPIC_CLIENT, useValue: anthropic },
       ],
@@ -60,6 +64,17 @@ describe('DailyTipService', () => {
     const args = anthropic.messages.create.mock.calls[0][0];
     expect(args.system).toContain('Total saved: 5000.');
     expect(args.messages[0].role).toBe('user');
+  });
+
+  it("asks Claude to write the tip in the user's language", async () => {
+    tipsRepository.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({ content: 'Bravo.' });
+    financialContextService.buildForUser.mockResolvedValue({ text: 'Total saved: 5000.', hasData: true });
+    userPreferencesService.getLanguageForUser.mockResolvedValue('fr');
+    anthropic.messages.create.mockResolvedValue({ content: [{ type: 'text', text: 'Bravo.' }] });
+
+    await service.getTipForUser(user, '2026-12-08');
+
+    expect(anthropic.messages.create.mock.calls[0][0].system).toContain('Always write your reply in French');
   });
 
   it('returns no tip and saves nothing when Claude fails', async () => {

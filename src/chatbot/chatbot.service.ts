@@ -9,6 +9,9 @@ import { ExpensesService } from '../expenses/expenses.service';
 import { DEFAULT_TIME_ZONE } from '../common/time-zone';
 import { DEFAULT_ANTHROPIC_MODEL } from '../config/anthropic.config';
 import { User } from '../users/entities/user.entity';
+import { DEFAULT_LANGUAGE, Language } from '../common/language';
+import { UserPreferencesService } from '../user-preferences/user-preferences.service';
+import { fallbackReplyText, greetingText, languageInstruction, receiptReadText } from './chat-messages';
 import { ChatMessage, ChatMessageRole, ReceiptDraft } from './entities/chat-message.entity';
 import { ChatSession } from './entities/chat-session.entity';
 import { ANTHROPIC_CLIENT } from './anthropic-client.provider';
@@ -72,9 +75,6 @@ interface ReceiptToolInput {
   date: string | null;
   merchant: string | null;
 }
-const FALLBACK_REPLY =
-  "I'm having trouble reaching my brain right now. Please try again in a moment.";
-
 @Injectable()
 export class ChatbotService {
   private readonly logger = new Logger(ChatbotService.name);
@@ -86,6 +86,7 @@ export class ChatbotService {
     private readonly messagesRepository: Repository<ChatMessage>,
     private readonly expensesService: ExpensesService,
     private readonly financialContextService: FinancialContextService,
+    private readonly userPreferencesService: UserPreferencesService,
     private readonly configService: ConfigService,
     @Inject(ANTHROPIC_CLIENT) private readonly anthropic: Anthropic,
   ) {}
@@ -95,6 +96,8 @@ export class ChatbotService {
       this.sessionsRepository.create({ user, userId: user.id, title: 'New chat' }),
     );
 
+    const language = await this.userPreferencesService.getLanguageForUser(user);
+
     const greeting = await this.messagesRepository.save(
       this.messagesRepository.create({
         session,
@@ -102,8 +105,7 @@ export class ChatbotService {
         user,
         userId: user.id,
         role: ChatMessageRole.BOT,
-        content:
-          "Hi, I'm your Jangora AI assistant. Ask me about your spending, savings or budgeting, and I can explain financial concepts or share tips to help you save more.",
+        content: greetingText(language),
       }),
     );
 
@@ -187,9 +189,11 @@ export class ChatbotService {
   }
 
   private async generateReply(user: User, session: ChatSession, timeZone: string): Promise<string> {
+    const language = await this.userPreferencesService.getLanguageForUser(user).catch(() => DEFAULT_LANGUAGE);
+
     try {
       const [systemPrompt, history] = await Promise.all([
-        this.buildSystemPrompt(user, timeZone),
+        this.buildSystemPrompt(user, timeZone, language),
         this.buildHistory(session),
       ]);
 
@@ -203,10 +207,10 @@ export class ChatbotService {
 
       const firstBlock = completion.content[0];
       const reply = firstBlock?.type === 'text' ? firstBlock.text.trim() : '';
-      return reply || FALLBACK_REPLY;
+      return reply || fallbackReplyText(language);
     } catch (error) {
       this.logger.warn(`Anthropic request failed, using fallback reply: ${(error as Error).message}`);
-      return FALLBACK_REPLY;
+      return fallbackReplyText(language);
     }
   }
 
@@ -259,6 +263,7 @@ export class ChatbotService {
     const updatedSession = await this.sessionsRepository.save(session);
 
     const draft = await this.readReceipt(image, defaultCurrency);
+    const language = await this.userPreferencesService.getLanguageForUser(user);
 
     const message = await this.messagesRepository.save(
       this.messagesRepository.create({
@@ -267,9 +272,7 @@ export class ChatbotService {
         user,
         userId: user.id,
         role: ChatMessageRole.BOT,
-        content: draft
-          ? 'I read your receipt. Check the details below, then save it as an expense.'
-          : "I couldn't read that receipt. Try a clearer photo with the total visible, or add the expense yourself from the Expenses tab.",
+        content: receiptReadText(language, !!draft),
         receipt: draft,
       }),
     );
@@ -373,7 +376,7 @@ export class ChatbotService {
     return { amount: input.amount.toFixed(2), currency, category, date, note: merchant };
   }
 
-  private async buildSystemPrompt(user: User, timeZone: string): Promise<string> {
+  private async buildSystemPrompt(user: User, timeZone: string, language: Language): Promise<string> {
     const context = await this.financialContextService.buildForUser(user, timeZone);
 
     return [
@@ -382,6 +385,7 @@ export class ChatbotService {
       'Never invent a number that is not given here. If something is not covered by this data,',
       'say so honestly and point them to the relevant part of the app (Home, Expenses, Savings, or Budget).',
       'You can freely explain general financial concepts (e.g. compound interest) without needing account data.',
+      languageInstruction(language),
       '',
       context.text,
     ].join('\n');

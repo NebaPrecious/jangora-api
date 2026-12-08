@@ -10,7 +10,8 @@ import { UserPreferencesService } from '../../user-preferences/user-preferences.
 import { User } from '../../users/entities/user.entity';
 import { NotificationType } from '../notification-types';
 import { NotificationsService } from '../notifications.service';
-import { formatMoney, monthName } from './format';
+import { monthName } from './format';
+import { monthlyReportText, savingsNudgeText, spendingReminderText, weeklyDigestText } from './notification-messages';
 import { PeriodSummaryService } from './period-summary.service';
 
 /** Local hours (24h clock) at which the scheduled notifications go out. */
@@ -162,8 +163,7 @@ export class NotificationSchedulerService {
 
     await this.notificationsService.notify(user, {
       type: NotificationType.DAILY_SPENDING_REMINDER,
-      title: "Log today's spending",
-      body: "Add today's expenses now so your budget and balance stay accurate.",
+      ...spendingReminderText(await this.userPreferencesService.getLanguageForUser(user)),
       route: '/expenses/add',
       dedupeKey: `daily-spending:${localDate}`,
     });
@@ -178,8 +178,7 @@ export class NotificationSchedulerService {
 
     await this.notificationsService.notify(user, {
       type: NotificationType.DAILY_SAVINGS_NUDGE,
-      title: 'Time to save',
-      body: 'Put a little into your savings today to keep your streak going.',
+      ...savingsNudgeText(await this.userPreferencesService.getLanguageForUser(user)),
       route: '/savings/add',
       dedupeKey: `daily-savings:${localDate}`,
     });
@@ -199,19 +198,11 @@ export class NotificationSchedulerService {
       return;
     }
 
-    const parts = [
-      summary.expenseCount
-        ? `You spent ${formatMoney(summary.spent, currency)} across ${summary.expenseCount} ${
-            summary.expenseCount === 1 ? 'expense' : 'expenses'
-          }${summary.topCategory ? `, mostly on ${summary.topCategory}` : ''}`
-        : 'You logged no spending',
-      summary.income ? `earned ${formatMoney(summary.income, currency)}` : '',
-    ].filter(Boolean);
+    const language = await this.userPreferencesService.getLanguageForUser(user);
 
     await this.notificationsService.notify(user, {
       type: NotificationType.WEEKLY_DIGEST,
-      title: 'Your week in money',
-      body: `${parts.join(' and ')} this week.`,
+      ...weeklyDigestText(language, summary, currency),
       route: '/transactions',
       dedupeKey: `weekly:${clock.date}`,
     });
@@ -231,18 +222,12 @@ export class NotificationSchedulerService {
       return;
     }
 
-    const name = monthName(reportMonthOf(clock).month);
-    const earned = summary.income ? `you earned ${formatMoney(summary.income, currency)}` : '';
-    const spent = summary.expenseCount
-      ? `${earned ? 'and ' : 'you '}spent ${formatMoney(summary.spent, currency)}${
-          summary.topCategory ? `, mostly on ${summary.topCategory}` : ''
-        }`
-      : '';
+    const language = await this.userPreferencesService.getLanguageForUser(user);
+    const name = monthName(reportMonthOf(clock).month, language);
 
     await this.notificationsService.notify(user, {
       type: NotificationType.MONTHLY_REPORT,
-      title: `Your ${name} report`,
-      body: `In ${name}, ${[earned, spent].filter(Boolean).join(' ')}.`,
+      ...monthlyReportText(language, name, summary, currency),
       route: '/transactions',
       dedupeKey: `monthly:${reportMonthKey(clock)}`,
     });

@@ -30,6 +30,16 @@ export class AuthService {
       });
     }
 
+    // The user changed their email in Firebase (after confirming the new address): follow it, unless
+    // another account already uses that address.
+    if (user && email && user.email.toLowerCase() !== email.toLowerCase()) {
+      const holder = await this.usersService.findByEmail(email);
+
+      if (!holder || holder.id === user.id) {
+        user = await this.usersService.updateEmail(user, email);
+      }
+    }
+
     if (!user) {
       const [firstName, ...remainingName] = displayName ? displayName.split(' ') : [email.split('@')[0]];
       const lastName = remainingName.join(' ') || '';

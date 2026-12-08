@@ -68,7 +68,10 @@ export class BudgetReportsService {
     timeZone = DEFAULT_TIME_ZONE,
     currencyInput?: string,
   ): Promise<BudgetReport> {
-    const currency = await this.budgetService.resolveCurrency(user, currencyInput);
+    const [currency, language] = await Promise.all([
+      this.budgetService.resolveCurrency(user, currencyInput),
+      this.budgetService.languageFor(user),
+    ]);
     const clock = getLocalClock(now, timeZone);
     const { year, month: monthNumber } = month ? this.parseMonth(month) : { year: clock.year, month: clock.month };
 
@@ -89,6 +92,7 @@ export class BudgetReportsService {
       categoryBudgets: budget?.categoryBudgets ?? {},
       totalSpent: spending.total,
       spentByCategory: spending.byCategory,
+      language,
     });
 
     return {
@@ -112,7 +116,10 @@ export class BudgetReportsService {
     timeZone = DEFAULT_TIME_ZONE,
     currencyInput?: string,
   ): Promise<BudgetReport> {
-    const currency = await this.budgetService.resolveCurrency(user, currencyInput);
+    const [currency, language] = await Promise.all([
+      this.budgetService.resolveCurrency(user, currencyInput),
+      this.budgetService.languageFor(user),
+    ]);
     const available = getPeriodWindow('week', now, timeZone).buckets.map((bucket) => bucket.key).reverse();
     const monday = week ? this.mondayOf(week) : available[0];
     const start = parseDateKey(monday);
@@ -163,6 +170,7 @@ export class BudgetReportsService {
       totalSpent: spending.total,
       spentByCategory: spending.byCategory,
       wording: 'weekly',
+      language,
     });
     const last = days[6];
 

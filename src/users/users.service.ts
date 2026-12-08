@@ -66,6 +66,12 @@ export class UsersService {
     return this.userRepository.save(user);
   }
 
+  /** Follows an email change made in Firebase (the user confirmed the new address). */
+  async updateEmail(user: User, email: string): Promise<User> {
+    user.email = email;
+    return this.userRepository.save(user);
+  }
+
   async updateFirebaseIdentity(
     user: User,
     input: {

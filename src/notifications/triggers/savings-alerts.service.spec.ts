@@ -6,11 +6,18 @@ describe('SavingsAlertsService', () => {
   const goalsRepository = { findOne: jest.fn() };
   const plansRepository = { findOne: jest.fn() };
   const notificationsService = { notify: jest.fn() };
+  const userPreferencesService = { getLanguageForUser: jest.fn() };
   let service: SavingsAlertsService;
 
   beforeEach(() => {
     jest.resetAllMocks();
-    service = new SavingsAlertsService(goalsRepository as any, plansRepository as any, notificationsService as any);
+    userPreferencesService.getLanguageForUser.mockResolvedValue('en');
+    service = new SavingsAlertsService(
+      goalsRepository as any,
+      plansRepository as any,
+      notificationsService as any,
+      userPreferencesService as any,
+    );
   });
 
   describe('checkGoal', () => {

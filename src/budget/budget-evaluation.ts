@@ -1,3 +1,4 @@
+import { categoryLabel, Language } from '../common/language';
 import { ExpenseCategory } from '../expenses/entities/expense.entity';
 import { CategoryBudgets } from './entities/budget.entity';
 
@@ -55,6 +56,8 @@ export function evaluateBudget(input: {
   totalSpent: number;
   spentByCategory: Map<ExpenseCategory, number>;
   wording?: EvaluationWording;
+  /** Language the suggestions are written in (English when left out). */
+  language?: Language;
 }): EvaluationFigures {
   const wording = input.wording ?? 'monthly';
 
@@ -88,7 +91,7 @@ export function evaluateBudget(input: {
     percentUsed: percent,
     status,
     categories,
-    suggestions: buildSuggestions(status, percent, categories, wording),
+    suggestions: buildSuggestions(status, percent, categories, wording, input.language ?? 'en'),
   };
 }
 
@@ -97,25 +100,44 @@ function buildSuggestions(
   overallPercent: number,
   categories: CategoryEvaluation[],
   wording: EvaluationWording,
+  language: Language,
 ): string[] {
   const suggestions: string[] = [];
-  const period = wording === 'weekly' ? 'weekly' : 'monthly';
+  const fr = language === 'fr';
+  const period = wording === 'weekly' ? (fr ? 'hebdomadaire' : 'weekly') : fr ? 'mensuel' : 'monthly';
 
   categories
     .filter((category) => category.status !== 'on-track')
     .forEach((category) => {
+      const name = categoryLabel(language, category.category);
+
       if (category.status === 'over') {
         const overBy = Math.round(category.percentUsed - 100);
-        suggestions.push(`You overspent on ${category.category} by ${overBy}%. Consider reducing spending there.`);
+        suggestions.push(
+          fr
+            ? `Vous avez dépassé votre budget ${name} de ${overBy} %. Pensez à réduire vos dépenses dans cette catégorie.`
+            : `You overspent on ${category.category} by ${overBy}%. Consider reducing spending there.`,
+        );
       } else {
-        suggestions.push(`You've used ${Math.round(category.percentUsed)}% of your ${category.category} budget. Keep an eye on it.`);
+        const used = Math.round(category.percentUsed);
+        suggestions.push(
+          fr
+            ? `Vous avez utilisé ${used} % de votre budget ${name}. Gardez un œil dessus.`
+            : `You've used ${used}% of your ${category.category} budget. Keep an eye on it.`,
+        );
       }
     });
 
   if (overallStatus === 'over') {
-    suggestions.push(`You're ${Math.round(overallPercent - 100)}% over your overall ${period} budget.`);
+    const over = Math.round(overallPercent - 100);
+    suggestions.push(
+      fr ? `Vous dépassez de ${over} % votre budget ${period} global.` : `You're ${over}% over your overall ${period} budget.`,
+    );
   } else if (overallStatus === 'warning') {
-    suggestions.push(`You've used ${Math.round(overallPercent)}% of your overall ${period} budget.`);
+    const used = Math.round(overallPercent);
+    suggestions.push(
+      fr ? `Vous avez utilisé ${used} % de votre budget ${period} global.` : `You've used ${used}% of your overall ${period} budget.`,
+    );
   }
 
   return suggestions;

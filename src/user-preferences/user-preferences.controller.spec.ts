@@ -48,6 +48,7 @@ describe('UserPreferencesController', () => {
 
     await expect(controller.getMyPreferences({ user: { uid: 'firebase-uid' } } as any)).resolves.toEqual({
       ...preferences,
+      language: 'en',
       notificationSettings: expect.objectContaining({ budget_warning: true, weekly_digest: true }),
     });
     expect(usersService.findByFirebaseUid).toHaveBeenCalledWith('firebase-uid');
@@ -67,15 +68,38 @@ describe('UserPreferencesController', () => {
         notificationPreferences: [],
         onboardingCompleted: true,
       }),
-    ).resolves.toEqual({ ...preferences, notificationSettings: expect.any(Object) });
+    ).resolves.toEqual({ ...preferences, language: 'en', notificationSettings: expect.any(Object) });
     expect(userPreferencesService.upsertForUser).toHaveBeenCalledWith(user, {
       primaryGoals: ['Save More'],
       preferredCurrency: 'USD',
+      language: undefined,
       incomeRange: null,
       notificationPreferences: [],
       notificationSettings: undefined,
       onboardingCompleted: true,
     });
+  });
+
+  it('should save a supported language and report it as a code, even for rows saved as "English"', async () => {
+    usersService.findByFirebaseUid.mockResolvedValue(user);
+    userPreferencesService.upsertForUser.mockResolvedValue({ user, language: 'fr' });
+    userPreferencesService.getForUser.mockResolvedValue({ user, language: 'English' });
+
+    await controller.updateMyPreferences({ user: { uid: 'firebase-uid' } } as any, { language: 'fr' });
+    expect(userPreferencesService.upsertForUser).toHaveBeenCalledWith(user, expect.objectContaining({ language: 'fr' }));
+
+    await expect(controller.getMyPreferences({ user: { uid: 'firebase-uid' } } as any)).resolves.toEqual(
+      expect.objectContaining({ language: 'en' }),
+    );
+  });
+
+  it.each(['de', 'French', '', 5])('should reject the unsupported language %p', async (language) => {
+    usersService.findByFirebaseUid.mockResolvedValue(user);
+
+    await expect(
+      controller.updateMyPreferences({ user: { uid: 'firebase-uid' } } as any, { language } as any),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(userPreferencesService.upsertForUser).not.toHaveBeenCalled();
   });
 
   it('should accept notification switches for known types and pass them on', async () => {

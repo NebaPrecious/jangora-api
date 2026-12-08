@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { Language, resolveLanguage } from '../common/language';
 import { User } from '../users/entities/user.entity';
 import { NotificationType, resolveNotificationSettings } from '../notifications/notification-types';
 import { UpdateUserPreferencesDto } from './dto/update-user-preferences.dto';
@@ -13,6 +14,7 @@ export interface DefaultUserPreferences {
   preferredCurrency: string;
   incomeRange: string | null;
   notificationPreferences: string[];
+  language: string;
   onboardingCompleted: boolean;
 }
 
@@ -83,6 +85,10 @@ export class UserPreferencesService implements OnModuleInit {
       preferences.preferredCurrency = input.preferredCurrency;
     }
 
+    if (input.language !== undefined) {
+      preferences.language = input.language;
+    }
+
     if (input.incomeRange !== undefined) {
       preferences.incomeRange = input.incomeRange;
     }
@@ -113,6 +119,11 @@ export class UserPreferencesService implements OnModuleInit {
     return this.preferencesRepository.save(preferences);
   }
 
+  /** The language the user reads the app in, for texts the server writes (notifications, AI, budget tips). */
+  async getLanguageForUser(user: User): Promise<Language> {
+    return resolveLanguage((await this.findByUser(user))?.language);
+  }
+
   /** The notification switches in effect for this user. */
   async getNotificationSettingsForUser(user: User) {
     return resolveNotificationSettings(await this.findByUser(user));
@@ -126,6 +137,7 @@ export class UserPreferencesService implements OnModuleInit {
       preferredCurrency: 'XAF',
       incomeRange: null,
       notificationPreferences: [],
+      language: 'en',
       onboardingCompleted: false,
     };
   }

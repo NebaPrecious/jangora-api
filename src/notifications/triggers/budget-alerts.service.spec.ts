@@ -5,6 +5,7 @@ describe('BudgetAlertsService', () => {
   const user = { id: 'user-id' } as any;
   const budgetService = { getEvaluationForUser: jest.fn(), getBudgetCurrenciesForUser: jest.fn() };
   const notificationsService = { notify: jest.fn() };
+  const userPreferencesService = { getLanguageForUser: jest.fn() };
   let service: BudgetAlertsService;
 
   const evaluation = (overrides: Record<string, unknown> = {}) => ({
@@ -20,8 +21,9 @@ describe('BudgetAlertsService', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
+    userPreferencesService.getLanguageForUser.mockResolvedValue('en');
     budgetService.getBudgetCurrenciesForUser.mockResolvedValue({ preferredCurrency: 'XAF', currencies: ['XAF'] });
-    service = new BudgetAlertsService(budgetService as any, notificationsService as any);
+    service = new BudgetAlertsService(budgetService as any, notificationsService as any, userPreferencesService as any);
   });
 
   it('says nothing below 70%', async () => {
@@ -138,6 +140,27 @@ describe('BudgetAlertsService', () => {
       expect.objectContaining({
         type: NotificationType.BUDGET_EXCEEDED,
         dedupeKey: 'budget:2026-12:EUR:total:100',
+      }),
+    );
+  });
+
+  it("writes the alert in the user's language", async () => {
+    userPreferencesService.getLanguageForUser.mockResolvedValue('fr');
+    budgetService.getEvaluationForUser.mockResolvedValue(
+      evaluation({
+        totalBudget: 0,
+        categories: [{ category: 'Food', budget: 20000, spent: 18500, percentUsed: 92.5 }],
+      }),
+    );
+
+    await service.check(user, 'UTC');
+
+    expect(notificationsService.notify).toHaveBeenCalledWith(
+      user,
+      expect.objectContaining({
+        title: 'Vous approchez de votre budget Alimentation',
+        route: '/budget',
+        dedupeKey: 'budget:2026-12:XAF:category-Food:90',
       }),
     );
   });

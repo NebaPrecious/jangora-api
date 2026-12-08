@@ -31,7 +31,8 @@ export class UserPreference {
   @Column({ type: 'text', array: true, default: () => 'ARRAY[]::text[]' })
   notificationPreferences!: string[];
 
-  @Column({ default: 'English' })
+  /** 'en' or 'fr'. Rows saved before language choice hold 'English'; resolveLanguage reads both. */
+  @Column({ default: 'en' })
   language!: string;
 
   @Column({ type: 'decimal', nullable: true })

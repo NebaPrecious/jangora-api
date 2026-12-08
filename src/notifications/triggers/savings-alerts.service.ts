@@ -4,10 +4,11 @@ import { Repository } from 'typeorm';
 
 import { DailySavingsPlan } from '../../savings/entities/daily-savings-plan.entity';
 import { SavingsGoal } from '../../savings/entities/savings-goal.entity';
+import { UserPreferencesService } from '../../user-preferences/user-preferences.service';
 import { User } from '../../users/entities/user.entity';
 import { NotificationType } from '../notification-types';
 import { NotificationsService } from '../notifications.service';
-import { formatMoney } from './format';
+import { goalAchievedText, streakText } from './notification-messages';
 
 /** Savings streak lengths (in days) worth celebrating. */
 export const STREAK_MILESTONES = [3, 7, 14, 30, 60, 100];
@@ -24,6 +25,7 @@ export class SavingsAlertsService {
     @InjectRepository(SavingsGoal) private readonly goalsRepository: Repository<SavingsGoal>,
     @InjectRepository(DailySavingsPlan) private readonly plansRepository: Repository<DailySavingsPlan>,
     private readonly notificationsService: NotificationsService,
+    private readonly userPreferencesService: UserPreferencesService,
   ) {}
 
   /** Congratulates the user once when a goal reaches its target. */
@@ -36,8 +38,12 @@ export class SavingsAlertsService {
 
     await this.notificationsService.notify(user, {
       type: NotificationType.GOAL_ACHIEVED,
-      title: 'Goal achieved',
-      body: `You reached your "${goal.name}" goal of ${formatMoney(Number(goal.targetAmount), goal.currency)}. Well done!`,
+      ...goalAchievedText(
+        await this.userPreferencesService.getLanguageForUser(user),
+        goal.name,
+        Number(goal.targetAmount),
+        goal.currency,
+      ),
       route: `/savings/goals/${goal.id}`,
       dedupeKey: `goal:${goal.id}`,
     });
@@ -55,8 +61,7 @@ export class SavingsAlertsService {
 
     await this.notificationsService.notify(user, {
       type: NotificationType.SAVINGS_STREAK,
-      title: `${plan.currentStreak}-day savings streak`,
-      body: `You've saved ${plan.currentStreak} days in a row. Keep it going!`,
+      ...streakText(await this.userPreferencesService.getLanguageForUser(user), plan.currentStreak),
       route: '/savings/daily',
       dedupeKey: `streak:${plan.currentStreak}:${streakStart}`,
     });

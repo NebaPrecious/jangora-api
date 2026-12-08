@@ -17,6 +17,7 @@ describe('AuthService', () => {
     findByEmail: jest.fn(),
     createUser: jest.fn(),
     updateFirebaseIdentity: jest.fn(),
+    updateEmail: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -25,6 +26,7 @@ describe('AuthService', () => {
     usersService.findByEmail.mockReset();
     usersService.createUser.mockReset();
     usersService.updateFirebaseIdentity.mockReset();
+    usersService.updateEmail.mockReset();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -79,5 +81,38 @@ describe('AuthService', () => {
 
     await expect(service.firebaseLogin('token')).resolves.toMatchObject({ user: updatedUser });
     expect(usersService.createUser).not.toHaveBeenCalled();
+  });
+
+  describe('when the email was changed in Firebase', () => {
+    const user = { id: 'user-id', firebaseUid: 'firebase-uid', email: 'old@example.com' };
+
+    beforeEach(() => {
+      firebaseAdminService.verifyIdToken.mockResolvedValue({ uid: 'firebase-uid', email: 'New@Example.com' });
+      usersService.findByFirebaseUid.mockResolvedValue(user);
+    });
+
+    it('follows the new address', async () => {
+      usersService.findByEmail.mockResolvedValue(null);
+      usersService.updateEmail.mockResolvedValue({ ...user, email: 'New@Example.com' });
+
+      await expect(service.firebaseLogin('token')).resolves.toMatchObject({ user: { email: 'New@Example.com' } });
+      expect(usersService.updateEmail).toHaveBeenCalledWith(user, 'New@Example.com');
+    });
+
+    it('keeps the old address when another account already uses the new one', async () => {
+      usersService.findByEmail.mockResolvedValue({ id: 'someone-else' });
+
+      await expect(service.firebaseLogin('token')).resolves.toMatchObject({ user });
+      expect(usersService.updateEmail).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when only the letter case differs', async () => {
+      firebaseAdminService.verifyIdToken.mockResolvedValue({ uid: 'firebase-uid', email: 'OLD@example.com' });
+
+      await service.firebaseLogin('token');
+
+      expect(usersService.findByEmail).not.toHaveBeenCalled();
+      expect(usersService.updateEmail).not.toHaveBeenCalled();
+    });
   });
 });
