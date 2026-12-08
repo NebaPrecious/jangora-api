@@ -31,7 +31,15 @@ export class BudgetAlertsService {
    * Each threshold is sent once per budget per month, even if this runs after every expense.
    */
   async check(user: User, timeZone: string, now = new Date()): Promise<void> {
-    const evaluation = await this.budgetService.getEvaluationForUser(user, now, timeZone);
+    const { currencies } = await this.budgetService.getBudgetCurrenciesForUser(user, now, timeZone);
+
+    for (const currency of currencies) {
+      await this.checkCurrency(user, timeZone, now, currency);
+    }
+  }
+
+  private async checkCurrency(user: User, timeZone: string, now: Date, currency: string): Promise<void> {
+    const evaluation = await this.budgetService.getEvaluationForUser(user, now, timeZone, currency);
     const month = `${evaluation.year}-${String(evaluation.month).padStart(2, '0')}`;
 
     const scopes: BudgetScope[] = [];
@@ -80,7 +88,7 @@ export class BudgetAlertsService {
           ? `${spentOfBudget}, which is ${money(scope.spent - scope.budget)} over.`
           : `${spentOfBudget}. ${money(scope.budget - scope.spent)} left this month.`,
         route: '/budget',
-        dedupeKey: `budget:${month}:${scope.key}:${threshold}`,
+        dedupeKey: `budget:${month}:${evaluation.currency}:${scope.key}:${threshold}`,
       });
     }
   }

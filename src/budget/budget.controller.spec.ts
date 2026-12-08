@@ -3,6 +3,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 
 import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
 import { UsersService } from '../users/users.service';
+import { BudgetCarryOverService } from './budget-carry-over.service';
+import { BudgetReportsService } from './budget-reports.service';
 import { BudgetController } from './budget.controller';
 import { BudgetService } from './budget.service';
 
@@ -20,7 +22,10 @@ describe('BudgetController', () => {
     getCurrentBudgetForUser: jest.fn(),
     upsertCurrentBudgetForUser: jest.fn(),
     getEvaluationForUser: jest.fn(),
+    getBudgetCurrenciesForUser: jest.fn(),
   };
+  const carryOverService = { getOffer: jest.fn(), moveToSavings: jest.fn(), dismiss: jest.fn() };
+  const reportsService = { getMonthlyReport: jest.fn(), getWeeklyReport: jest.fn() };
   const request = { user: { uid: 'firebase-uid' } } as any;
 
   beforeEach(async () => {
@@ -32,6 +37,8 @@ describe('BudgetController', () => {
       providers: [
         { provide: UsersService, useValue: usersService },
         { provide: BudgetService, useValue: budgetService },
+        { provide: BudgetCarryOverService, useValue: carryOverService },
+        { provide: BudgetReportsService, useValue: reportsService },
         { provide: FirebaseAdminService, useValue: { verifyIdToken: jest.fn() } },
       ],
     }).compile();
@@ -100,5 +107,61 @@ describe('BudgetController', () => {
     usersService.findByFirebaseUid.mockResolvedValue(null);
 
     await expect(controller.getBudget(request, 'Africa/Douala')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('accepts the carry-over switch and rejects a non-boolean one', async () => {
+    budgetService.upsertCurrentBudgetForUser.mockResolvedValue({ id: 'budget-id' });
+
+    await controller.updateBudget(request, { carryOverEnabled: true }, 'UTC');
+    expect(budgetService.upsertCurrentBudgetForUser).toHaveBeenCalledWith(
+      user,
+      { carryOverEnabled: true },
+      expect.any(Date),
+      'UTC',
+    );
+
+    await expect(controller.updateBudget(request, { carryOverEnabled: 'yes' }, 'UTC')).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('passes a normalized currency query on, and rejects a malformed one', async () => {
+    budgetService.getEvaluationForUser.mockResolvedValue({});
+
+    await controller.getEvaluation(request, 'UTC', 'eur');
+    expect(budgetService.getEvaluationForUser).toHaveBeenCalledWith(user, expect.any(Date), 'UTC', 'EUR');
+
+    await controller.getEvaluation(request, 'UTC');
+    expect(budgetService.getEvaluationForUser).toHaveBeenLastCalledWith(user, expect.any(Date), 'UTC', undefined);
+
+    await expect(controller.getEvaluation(request, 'UTC', 'EURO')).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('lists the budget currencies', async () => {
+    budgetService.getBudgetCurrenciesForUser.mockResolvedValue({ preferredCurrency: 'XAF', currencies: ['XAF'] });
+
+    await expect(controller.getCurrencies(request, 'UTC')).resolves.toEqual({ preferredCurrency: 'XAF', currencies: ['XAF'] });
+  });
+
+  it('offers, moves and dismisses the carry-over for the authenticated user', async () => {
+    carryOverService.getOffer.mockResolvedValue({ available: true });
+    carryOverService.moveToSavings.mockResolvedValue({ amount: 5, currency: 'XAF' });
+
+    await expect(controller.getCarryOver(request, 'UTC', 'xaf')).resolves.toEqual({ available: true });
+    await expect(controller.moveCarryOver(request, 'UTC', 'xaf')).resolves.toEqual({ amount: 5, currency: 'XAF' });
+    await controller.dismissCarryOver(request, 'UTC', 'xaf');
+
+    expect(carryOverService.getOffer).toHaveBeenCalledWith(user, expect.any(Date), 'UTC', 'XAF');
+    expect(carryOverService.moveToSavings).toHaveBeenCalledWith(user, expect.any(Date), 'UTC', 'XAF');
+    expect(carryOverService.dismiss).toHaveBeenCalledWith(user, expect.any(Date), 'UTC', 'XAF');
+  });
+
+  it('forwards report requests with the month or week and currency', async () => {
+    reportsService.getMonthlyReport.mockResolvedValue({ period: 'monthly' });
+    reportsService.getWeeklyReport.mockResolvedValue({ period: 'weekly' });
+
+    await controller.getMonthlyReport(request, 'UTC', '2026-11', 'eur');
+    await controller.getWeeklyReport(request, 'UTC', '2026-11-30');
+
+    expect(reportsService.getMonthlyReport).toHaveBeenCalledWith(user, '2026-11', expect.any(Date), 'UTC', 'EUR');
+    expect(reportsService.getWeeklyReport).toHaveBeenCalledWith(user, '2026-11-30', expect.any(Date), 'UTC', undefined);
   });
 });

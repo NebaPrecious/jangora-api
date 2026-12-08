@@ -1,28 +1,22 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { LessThan, QueryFailedError, Repository } from 'typeorm';
 
-import { ExpenseCategory } from '../expenses/entities/expense.entity';
 import { DEFAULT_TIME_ZONE, getMonthRange } from '../common/time-zone';
 import { ExpensesService } from '../expenses/expenses.service';
+import { UserPreferencesService } from '../user-preferences/user-preferences.service';
 import { User } from '../users/entities/user.entity';
+import { BudgetStatus, CategoryEvaluation, evaluateBudget, toMoneyNumber } from './budget-evaluation';
 import { Budget, CategoryBudgets } from './entities/budget.entity';
+
+export type { BudgetStatus, CategoryEvaluation } from './budget-evaluation';
 
 export interface BudgetSettingsInput {
   totalBudget?: string;
+  /** Which currency's budget to update (the user's preferred currency when left out). */
   currency?: string;
   categoryBudgets?: CategoryBudgets;
-}
-
-export type BudgetStatus = 'on-track' | 'warning' | 'over';
-
-export interface CategoryEvaluation {
-  category: ExpenseCategory;
-  budget: number;
-  spent: number;
-  remaining: number;
-  percentUsed: number;
-  status: BudgetStatus;
+  carryOverEnabled?: boolean;
 }
 
 export interface BudgetEvaluation {
@@ -36,10 +30,10 @@ export interface BudgetEvaluation {
   status: BudgetStatus;
   categories: CategoryEvaluation[];
   suggestions: string[];
+  carryOverEnabled: boolean;
 }
 
-const WARNING_THRESHOLD = 70;
-const OVER_THRESHOLD = 100;
+const UNIQUE_VIOLATION = '23505';
 
 @Injectable()
 export class BudgetService {
@@ -47,10 +41,17 @@ export class BudgetService {
     @InjectRepository(Budget)
     private readonly budgetRepository: Repository<Budget>,
     private readonly expensesService: ExpensesService,
+    private readonly userPreferencesService: UserPreferencesService,
   ) {}
 
-  async getCurrentBudgetForUser(user: User, now = new Date(), timeZone = DEFAULT_TIME_ZONE): Promise<Budget> {
-    return this.getOrCreateCurrentBudget(user, now, timeZone);
+  /** The user's current-month budget in `currency` (their preferred currency when left out). */
+  async getCurrentBudgetForUser(
+    user: User,
+    now = new Date(),
+    timeZone = DEFAULT_TIME_ZONE,
+    currency?: string,
+  ): Promise<Budget> {
+    return this.getOrCreateCurrentBudget(user, now, timeZone, await this.resolveCurrency(user, currency));
   }
 
   async upsertCurrentBudgetForUser(
@@ -59,10 +60,10 @@ export class BudgetService {
     now = new Date(),
     timeZone = DEFAULT_TIME_ZONE,
   ): Promise<Budget> {
-    const budget = await this.getOrCreateCurrentBudget(user, now, timeZone);
+    const budget = await this.getOrCreateCurrentBudget(user, now, timeZone, await this.resolveCurrency(user, input.currency));
 
     if (input.totalBudget !== undefined) budget.totalBudget = input.totalBudget;
-    if (input.currency !== undefined) budget.currency = input.currency;
+    if (input.carryOverEnabled !== undefined) budget.carryOverEnabled = input.carryOverEnabled;
     if (input.categoryBudgets !== undefined) {
       budget.categoryBudgets = { ...budget.categoryBudgets, ...input.categoryBudgets };
     }
@@ -70,108 +71,115 @@ export class BudgetService {
     return this.budgetRepository.save(budget);
   }
 
-  async getEvaluationForUser(user: User, now = new Date(), timeZone = DEFAULT_TIME_ZONE): Promise<BudgetEvaluation> {
-    const [budget, summary] = await Promise.all([
-      this.getOrCreateCurrentBudget(user, now, timeZone),
-      this.expensesService.getSummaryForUser(user, now, timeZone),
-    ]);
+  async getEvaluationForUser(
+    user: User,
+    now = new Date(),
+    timeZone = DEFAULT_TIME_ZONE,
+    currency?: string,
+  ): Promise<BudgetEvaluation> {
+    const budget = await this.getOrCreateCurrentBudget(user, now, timeZone, await this.resolveCurrency(user, currency));
+    const range = getMonthRange(now, timeZone);
+    const spending = await this.expensesService.getSpendingForPeriod(user, range.start, range.next, budget.currency);
 
-    const spentByCategory = new Map(summary.spendingByCategory.map((row) => [row.category, row.total]));
-
-    const categories: CategoryEvaluation[] = Object.entries(budget.categoryBudgets)
-      .filter(([, amount]) => this.toMoneyNumber(amount) > 0)
-      .map(([category, amount]) => {
-        const budgetAmount = this.toMoneyNumber(amount);
-        const spent = spentByCategory.get(category as ExpenseCategory) ?? 0;
-        const percentUsed = this.percentUsed(spent, budgetAmount);
-
-        return {
-          category: category as ExpenseCategory,
-          budget: budgetAmount,
-          spent,
-          remaining: this.toMoneyNumber(budgetAmount - spent),
-          percentUsed,
-          status: this.statusFor(percentUsed),
-        };
-      })
-      .sort((a, b) => b.percentUsed - a.percentUsed);
-
-    const totalBudget = this.toMoneyNumber(budget.totalBudget);
-    const totalSpent = summary.totalSpentThisMonth;
-    const percentUsed = this.percentUsed(totalSpent, totalBudget);
-    const status = this.statusFor(percentUsed);
-
-    return {
-      month: budget.month,
-      year: budget.year,
+    const figures = evaluateBudget({
       currency: budget.currency,
-      totalBudget,
-      totalSpent,
-      totalRemaining: this.toMoneyNumber(totalBudget - totalSpent),
-      percentUsed,
-      status,
-      categories,
-      suggestions: this.buildSuggestions(status, percentUsed, categories),
-    };
+      totalBudget: toMoneyNumber(budget.totalBudget),
+      categoryBudgets: budget.categoryBudgets,
+      totalSpent: spending.total,
+      spentByCategory: spending.byCategory,
+    });
+
+    return { month: budget.month, year: budget.year, carryOverEnabled: budget.carryOverEnabled, ...figures };
   }
 
-  private async getOrCreateCurrentBudget(user: User, now: Date, timeZone: string): Promise<Budget> {
-    const { month, year } = getMonthRange(now, timeZone);
+  /**
+   * The currencies the user budgets in: their preferred one, plus any currency with an amount set this
+   * month or last. Preferred currency first, the rest in alphabetical order.
+   */
+  async getBudgetCurrenciesForUser(user: User, now = new Date(), timeZone = DEFAULT_TIME_ZONE) {
+    const [preferences, rows] = await Promise.all([
+      this.userPreferencesService.getForUser(user),
+      this.recentBudgets(user, now, timeZone),
+    ]);
+    const preferred = preferences.preferredCurrency;
+    const others = [...new Set(rows.filter((row) => this.hasAmounts(row)).map((row) => row.currency))]
+      .filter((currency) => currency !== preferred)
+      .sort();
 
-    const existing = await this.budgetRepository.findOne({ where: { userId: user.id, month, year } });
+    return { preferredCurrency: preferred, currencies: [preferred, ...others] };
+  }
+
+  async resolveCurrency(user: User, currency?: string): Promise<string> {
+    if (currency) {
+      return currency;
+    }
+
+    return (await this.userPreferencesService.getForUser(user)).preferredCurrency;
+  }
+
+  private async recentBudgets(user: User, now: Date, timeZone: string): Promise<Budget[]> {
+    const { month, year } = getMonthRange(now, timeZone);
+    const previousMonth = month === 1 ? 12 : month - 1;
+    const previousYear = month === 1 ? year - 1 : year;
+
+    return this.budgetRepository.find({
+      where: [
+        { userId: user.id, year, month },
+        { userId: user.id, year: previousYear, month: previousMonth },
+      ],
+    });
+  }
+
+  private hasAmounts(budget: Budget): boolean {
+    return (
+      toMoneyNumber(budget.totalBudget) > 0 ||
+      Object.values(budget.categoryBudgets ?? {}).some((amount) => toMoneyNumber(amount) > 0)
+    );
+  }
+
+  /**
+   * The budget for this month in `currency`. A new month starts from the amounts of the latest earlier
+   * budget in the same currency (editable), or from zero when there is none.
+   */
+  private async getOrCreateCurrentBudget(user: User, now: Date, timeZone: string, currency: string): Promise<Budget> {
+    const { month, year } = getMonthRange(now, timeZone);
+    const where = { userId: user.id, month, year, currency };
+
+    const existing = await this.budgetRepository.findOne({ where });
 
     if (existing) {
       return existing;
     }
 
-    return this.budgetRepository.save(
-      this.budgetRepository.create({
-        user,
-        userId: user.id,
-        month,
-        year,
-        totalBudget: '0.00',
-        currency: 'XAF',
-        categoryBudgets: {},
-      }),
-    );
-  }
+    const earlier = await this.budgetRepository.findOne({
+      where: [
+        { userId: user.id, currency, year: LessThan(year) },
+        { userId: user.id, currency, year, month: LessThan(month) },
+      ],
+      order: { year: 'DESC', month: 'DESC' },
+    });
 
-  private percentUsed(spent: number, budgetAmount: number): number {
-    if (budgetAmount <= 0) return 0;
-    return Math.round((spent / budgetAmount) * 1000) / 10;
-  }
+    try {
+      return await this.budgetRepository.save(
+        this.budgetRepository.create({
+          user,
+          userId: user.id,
+          month,
+          year,
+          totalBudget: earlier?.totalBudget ?? '0.00',
+          currency,
+          categoryBudgets: { ...(earlier?.categoryBudgets ?? {}) },
+          carryOverEnabled: earlier?.carryOverEnabled ?? false,
+        }),
+      );
+    } catch (error) {
+      // Two requests asked for this month's budget at once and the other one created it first.
+      if (error instanceof QueryFailedError && (error as QueryFailedError & { code?: string }).code === UNIQUE_VIOLATION) {
+        const created = await this.budgetRepository.findOne({ where });
+        if (created) return created;
+      }
 
-  private statusFor(percentUsed: number): BudgetStatus {
-    if (percentUsed >= OVER_THRESHOLD) return 'over';
-    if (percentUsed >= WARNING_THRESHOLD) return 'warning';
-    return 'on-track';
-  }
-
-  private buildSuggestions(overallStatus: BudgetStatus, overallPercent: number, categories: CategoryEvaluation[]): string[] {
-    const suggestions: string[] = [];
-
-    categories
-      .filter((category) => category.status !== 'on-track')
-      .forEach((category) => {
-        if (category.status === 'over') {
-          const overBy = Math.round(category.percentUsed - 100);
-          suggestions.push(`You overspent on ${category.category} by ${overBy}%. Consider reducing spending there.`);
-        } else {
-          suggestions.push(`You've used ${Math.round(category.percentUsed)}% of your ${category.category} budget. Keep an eye on it.`);
-        }
-      });
-
-    if (overallStatus === 'over') {
-      suggestions.push(`You're ${Math.round(overallPercent - 100)}% over your overall monthly budget.`);
-    } else if (overallStatus === 'warning') {
-      suggestions.push(`You've used ${Math.round(overallPercent)}% of your overall monthly budget.`);
+      throw error;
     }
-
-    return suggestions;
-  }
-
-  private toMoneyNumber(value: string | number | null | undefined): number {
-    return Number(Number(value ?? 0).toFixed(2));
   }
 }

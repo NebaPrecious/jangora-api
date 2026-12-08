@@ -15,7 +15,8 @@ import { ExpenseCategory } from '../../expenses/entities/expense.entity';
 export type CategoryBudgets = Partial<Record<ExpenseCategory, string>>;
 
 @Entity('budgets')
-@Index('IDX_budgets_user_period', ['userId', 'year', 'month'], { unique: true })
+// One budget per user, month and currency: a user can budget in several currencies side by side.
+@Index('IDX_budgets_user_period', ['userId', 'year', 'month', 'currency'], { unique: true })
 export class Budget {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -41,6 +42,18 @@ export class Budget {
 
   @Column({ type: 'jsonb', default: {} })
   categoryBudgets!: CategoryBudgets;
+
+  /** When on, the month after this one offers to move the unused budget to savings. */
+  @Column({ default: false })
+  carryOverEnabled!: boolean;
+
+  /** Set once the offer for this month was answered (moved or dismissed), so it is not shown again. */
+  @Column({ type: 'timestamptz', nullable: true })
+  carryOverResolvedAt!: Date | null;
+
+  /** What was moved to savings; null when the offer was dismissed or has not been answered. */
+  @Column({ type: 'numeric', precision: 14, scale: 2, nullable: true })
+  carryOverMovedAmount!: string | null;
 
   @CreateDateColumn()
   createdAt!: Date;

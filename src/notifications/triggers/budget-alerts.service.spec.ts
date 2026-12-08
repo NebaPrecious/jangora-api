@@ -3,7 +3,7 @@ import { BudgetAlertsService } from './budget-alerts.service';
 
 describe('BudgetAlertsService', () => {
   const user = { id: 'user-id' } as any;
-  const budgetService = { getEvaluationForUser: jest.fn() };
+  const budgetService = { getEvaluationForUser: jest.fn(), getBudgetCurrenciesForUser: jest.fn() };
   const notificationsService = { notify: jest.fn() };
   let service: BudgetAlertsService;
 
@@ -20,6 +20,7 @@ describe('BudgetAlertsService', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
+    budgetService.getBudgetCurrenciesForUser.mockResolvedValue({ preferredCurrency: 'XAF', currencies: ['XAF'] });
     service = new BudgetAlertsService(budgetService as any, notificationsService as any);
   });
 
@@ -54,7 +55,7 @@ describe('BudgetAlertsService', () => {
 
     expect(notificationsService.notify).toHaveBeenCalledWith(
       user,
-      expect.objectContaining({ dedupeKey: 'budget:2026-12:total:90' }),
+      expect.objectContaining({ dedupeKey: 'budget:2026-12:XAF:total:90' }),
     );
   });
 
@@ -91,7 +92,7 @@ describe('BudgetAlertsService', () => {
       expect.objectContaining({
         type: NotificationType.BUDGET_WARNING,
         title: "You're close to your Food budget",
-        dedupeKey: 'budget:2026-12:category-Food:90',
+        dedupeKey: 'budget:2026-12:XAF:category-Food:90',
       }),
     );
     expect(notificationsService.notify).toHaveBeenCalledWith(
@@ -99,7 +100,7 @@ describe('BudgetAlertsService', () => {
       expect.objectContaining({
         type: NotificationType.BUDGET_EXCEEDED,
         title: "You're over your Bills budget",
-        dedupeKey: 'budget:2026-12:category-Bills:100',
+        dedupeKey: 'budget:2026-12:XAF:category-Bills:100',
       }),
     );
   });
@@ -118,6 +119,26 @@ describe('BudgetAlertsService', () => {
 
     await service.check(user, 'America/New_York', now);
 
-    expect(budgetService.getEvaluationForUser).toHaveBeenCalledWith(user, now, 'America/New_York');
+    expect(budgetService.getEvaluationForUser).toHaveBeenCalledWith(user, now, 'America/New_York', 'XAF');
+  });
+
+  it('checks every currency the user budgets in, keeping their alerts apart', async () => {
+    budgetService.getBudgetCurrenciesForUser.mockResolvedValue({ preferredCurrency: 'XAF', currencies: ['XAF', 'EUR'] });
+    budgetService.getEvaluationForUser.mockImplementation(async (_user: unknown, _now: Date, _tz: string, currency: string) =>
+      currency === 'EUR'
+        ? evaluation({ currency: 'EUR', totalBudget: 200, totalSpent: 210, percentUsed: 105 })
+        : evaluation({ totalSpent: 10000, percentUsed: 10 }),
+    );
+
+    await service.check(user, 'UTC');
+
+    expect(notificationsService.notify).toHaveBeenCalledTimes(1);
+    expect(notificationsService.notify).toHaveBeenCalledWith(
+      user,
+      expect.objectContaining({
+        type: NotificationType.BUDGET_EXCEEDED,
+        dedupeKey: 'budget:2026-12:EUR:total:100',
+      }),
+    );
   });
 });

@@ -144,6 +144,35 @@ export class ExpensesService {
     };
   }
 
+  /** What the user spent between `from` (included) and `to` (excluded), in one currency only. */
+  async getSpendingForPeriod(
+    user: User,
+    from: Date,
+    to: Date,
+    currency: string,
+  ): Promise<{ total: number; byCategory: Map<ExpenseCategory, number> }> {
+    const rows = await this.expensesRepository
+      .createQueryBuilder('expense')
+      .select('expense.category', 'category')
+      .addSelect('COALESCE(SUM(expense.amount), 0)', 'total')
+      .where('expense.userId = :userId', { userId: user.id })
+      .andWhere('expense.currency = :currency', { currency })
+      .andWhere('expense.date >= :from AND expense.date < :to', { from, to })
+      .groupBy('expense.category')
+      .getRawMany<{ category: ExpenseCategory; total: string }>();
+
+    const byCategory = new Map<ExpenseCategory, number>();
+    let total = 0;
+
+    for (const row of rows) {
+      const amount = this.toMoneyNumber(row.total);
+      byCategory.set(row.category, amount);
+      total += amount;
+    }
+
+    return { total: Number(total.toFixed(2)), byCategory };
+  }
+
   async findOneForUser(user: User, id: string): Promise<Expense> {
     const expense = await this.expensesRepository.findOne({
       where: { id, userId: user.id },
