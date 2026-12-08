@@ -8,6 +8,7 @@ import databaseConfig from './config/database.config';
 import { UsersModule } from './users/users.module';
 import { UserPreferencesModule } from './user-preferences/user-preferences.module';
 import { AuthModule } from './auth/auth.module';
+import { AnalyticsModule } from './analytics/analytics.module';
 import { BalanceModule } from './balance/balance.module';
 import { BudgetModule } from './budget/budget.module';
 import { ChatbotModule } from './chatbot/chatbot.module';
@@ -58,6 +59,7 @@ import { SavingsModule } from './savings/savings.module';
 
     IncomeModule,
 
+    AnalyticsModule,
     BalanceModule,
 
     ScheduleModule.forRoot(),
