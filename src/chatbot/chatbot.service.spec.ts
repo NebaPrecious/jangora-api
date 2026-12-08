@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
+import { BalanceService } from '../balance/balance.service';
 import { BudgetService } from '../budget/budget.service';
 import { ExpensesService } from '../expenses/expenses.service';
 import { SavingsService } from '../savings/savings.service';
@@ -10,6 +11,7 @@ import { ChatbotService } from './chatbot.service';
 import { ChatMessage, ChatMessageRole } from './entities/chat-message.entity';
 import { ChatSession } from './entities/chat-session.entity';
 import { ANTHROPIC_CLIENT } from './anthropic-client.provider';
+import { FinancialContextService } from './financial-context.service';
 
 describe('ChatbotService', () => {
   let service: ChatbotService;
@@ -18,7 +20,8 @@ describe('ChatbotService', () => {
   const sessionsRepository = createRepositoryMock();
   const messagesRepository = createRepositoryMock();
 
-  const expensesService = { getSummaryForUser: jest.fn() };
+  const expensesService = { getSummaryForUser: jest.fn(), createForUser: jest.fn() };
+  const balanceService = { getOverviewForUser: jest.fn() };
   const savingsService = { getSummaryForUser: jest.fn() };
   const budgetService = { getEvaluationForUser: jest.fn() };
   const configService = { get: jest.fn() };
@@ -43,6 +46,20 @@ describe('ChatbotService', () => {
       savingsOverTime: [],
       plan: null,
     });
+    balanceService.getOverviewForUser.mockResolvedValue({
+      preferredCurrency: 'XAF',
+      balances: [
+        {
+          currency: 'XAF',
+          income: 10000,
+          expenses: 1500,
+          savings: 5000,
+          available: 3500,
+          incomeThisMonth: 10000,
+          expensesThisMonth: 1500,
+        },
+      ],
+    });
     budgetService.getEvaluationForUser.mockResolvedValue({
       month: 7,
       year: 2026,
@@ -59,6 +76,8 @@ describe('ChatbotService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ChatbotService,
+        FinancialContextService,
+        { provide: BalanceService, useValue: balanceService },
         { provide: getRepositoryToken(ChatSession), useValue: sessionsRepository },
         { provide: getRepositoryToken(ChatMessage), useValue: messagesRepository },
         { provide: ExpensesService, useValue: expensesService },
@@ -165,6 +184,179 @@ describe('ChatbotService', () => {
     await service.sendMessageForUser(user, 'session-id', 'A second question');
 
     expect(session.title).toBe('Existing chat');
+  });
+  it('starts the history sent to Claude with a user message, dropping the bot greeting', async () => {
+    const session = { id: 'session-id', userId: user.id, title: 'Existing chat' };
+    sessionsRepository.findOne.mockResolvedValue(session);
+    sessionsRepository.save.mockResolvedValue(session);
+    messagesRepository.create.mockImplementation((value: any) => value);
+    messagesRepository.save.mockImplementation(async (value: any) => ({ id: 'msg-id', ...value }));
+    // find() returns newest first
+    messagesRepository.find.mockResolvedValue([
+      { role: ChatMessageRole.USER, content: 'How am I doing?' },
+      { role: ChatMessageRole.BOT, content: "Hi, I'm your Jangora AI assistant." },
+    ]);
+    anthropic.messages.create.mockResolvedValue({ content: [{ type: 'text', text: 'Pretty well.' }] });
+
+    await service.sendMessageForUser(user, 'session-id', 'How am I doing?');
+
+    const { messages } = anthropic.messages.create.mock.calls[0][0];
+    expect(messages).toEqual([{ role: 'user', content: 'How am I doing?' }]);
+  });
+
+  it('includes the balance in the context Claude sees', async () => {
+    const session = { id: 'session-id', userId: user.id, title: 'Existing chat' };
+    sessionsRepository.findOne.mockResolvedValue(session);
+    sessionsRepository.save.mockResolvedValue(session);
+    messagesRepository.create.mockImplementation((value: any) => value);
+    messagesRepository.save.mockImplementation(async (value: any) => ({ id: 'msg-id', ...value }));
+    messagesRepository.find.mockResolvedValue([]);
+    anthropic.messages.create.mockResolvedValue({ content: [{ type: 'text', text: 'Ok.' }] });
+
+    await service.sendMessageForUser(user, 'session-id', 'Balance?');
+
+    expect(anthropic.messages.create.mock.calls[0][0].system).toContain('available 3500');
+  });
+
+  describe('receipts', () => {
+    const image = { buffer: Buffer.from('fake-image'), mimetype: 'image/jpeg' as const };
+
+    beforeEach(() => {
+      const session = { id: 'session-id', userId: user.id, title: 'New chat' };
+      sessionsRepository.findOne.mockResolvedValue(session);
+      sessionsRepository.save.mockImplementation(async (value: any) => value);
+      messagesRepository.create.mockImplementation((value: any) => value);
+      messagesRepository.save.mockImplementation(async (value: any) => ({ id: 'msg-id', ...value }));
+    });
+
+    it('reads a receipt and stores the details on the bot message for the user to confirm', async () => {
+      anthropic.messages.create.mockResolvedValue({
+        content: [
+          {
+            type: 'tool_use',
+            name: 'record_receipt',
+            input: {
+              is_receipt: true,
+              amount: 4500,
+              currency: 'xaf',
+              category: 'Food',
+              date: '2026-12-07',
+              merchant: 'Super U Bastos',
+            },
+          },
+        ],
+      });
+
+      const result = await service.scanReceiptForUser(user, 'session-id', image, 'XAF');
+
+      expect(result.userMessage.content).toBe('Sent a receipt photo');
+      expect(result.message.role).toBe(ChatMessageRole.BOT);
+      expect(result.message.receipt).toEqual({
+        amount: '4500.00',
+        currency: 'XAF',
+        category: 'Food',
+        date: '2026-12-07',
+        note: 'Super U Bastos',
+      });
+      expect(result.session.title).toBe('Receipt');
+      expect(expensesService.createForUser).not.toHaveBeenCalled();
+
+      const args = anthropic.messages.create.mock.calls[0][0];
+      expect(args.messages[0].content[0]).toEqual(
+        expect.objectContaining({ type: 'image', source: expect.objectContaining({ media_type: 'image/jpeg' }) }),
+      );
+      expect(args.tool_choice).toEqual({ type: 'auto' });
+      expect(args).not.toHaveProperty('temperature');
+    });
+
+    it('falls back to the preferred currency and Other when the receipt does not say', async () => {
+      anthropic.messages.create.mockResolvedValue({
+        content: [
+          {
+            type: 'tool_use',
+            name: 'record_receipt',
+            input: { is_receipt: true, amount: 12.5, currency: null, category: 'Nonsense', date: null, merchant: null },
+          },
+        ],
+      });
+
+      const result = await service.scanReceiptForUser(user, 'session-id', image, 'EUR');
+
+      expect(result.message.receipt).toEqual(
+        expect.objectContaining({ amount: '12.50', currency: 'EUR', category: 'Other', note: null }),
+      );
+    });
+
+    it('says it could not read the photo when it is not a receipt', async () => {
+      anthropic.messages.create.mockResolvedValue({
+        content: [
+          {
+            type: 'tool_use',
+            name: 'record_receipt',
+            input: { is_receipt: false, amount: null, currency: null, category: 'Other', date: null, merchant: null },
+          },
+        ],
+      });
+
+      const result = await service.scanReceiptForUser(user, 'session-id', image, 'XAF');
+
+      expect(result.message.receipt).toBeNull();
+      expect(result.message.content).toContain("couldn't read that receipt");
+    });
+
+    it('says it could not read the photo when Claude fails', async () => {
+      anthropic.messages.create.mockRejectedValue(new Error('overloaded'));
+
+      const result = await service.scanReceiptForUser(user, 'session-id', image, 'XAF');
+
+      expect(result.message.receipt).toBeNull();
+    });
+
+    it('saves a confirmed receipt as an expense, applying the user changes, and links it', async () => {
+      messagesRepository.findOne.mockResolvedValue({
+        id: 'msg-id',
+        sessionId: 'session-id',
+        userId: user.id,
+        receipt: { amount: '4500.00', currency: 'XAF', category: 'Food', date: '2026-12-07', note: 'Super U' },
+        receiptExpenseId: null,
+      });
+      expensesService.createForUser.mockResolvedValue({ id: 'expense-id' });
+
+      const result = await service.saveReceiptForUser(user, 'session-id', 'msg-id', { amount: '5000.00' });
+
+      expect(expensesService.createForUser).toHaveBeenCalledWith(
+        user,
+        expect.objectContaining({
+          amount: '5000.00',
+          currency: 'XAF',
+          category: 'Food',
+          note: 'Super U',
+          isRecurring: false,
+        }),
+      );
+      expect(result.message.receiptExpenseId).toBe('expense-id');
+    });
+
+    it('refuses to save the same receipt twice', async () => {
+      messagesRepository.findOne.mockResolvedValue({
+        id: 'msg-id',
+        receipt: { amount: '1.00', currency: 'XAF', category: 'Food', date: '2026-12-07', note: null },
+        receiptExpenseId: 'already-saved',
+      });
+
+      await expect(service.saveReceiptForUser(user, 'session-id', 'msg-id', {})).rejects.toThrow(
+        'already been saved',
+      );
+      expect(expensesService.createForUser).not.toHaveBeenCalled();
+    });
+
+    it('404s when the message has no receipt', async () => {
+      messagesRepository.findOne.mockResolvedValue({ id: 'msg-id', receipt: null });
+
+      await expect(service.saveReceiptForUser(user, 'session-id', 'msg-id', {})).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
   });
 });
 

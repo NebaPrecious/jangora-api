@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from '../users/entities/user.entity';
@@ -15,12 +15,47 @@ export interface DefaultUserPreferences {
   onboardingCompleted: boolean;
 }
 
+/** Removes leading emoji/symbols from a label, e.g. "💰 Save More" -> "Save More". */
+export function cleanPreferenceLabel(label: string): string {
+  return label.replace(/^[^\p{L}\p{N}]+/u, '').trim();
+}
+
+const cleanLabels = (labels: string[]): string[] => labels.map(cleanPreferenceLabel).filter(Boolean);
+
 @Injectable()
-export class UserPreferencesService {
+export class UserPreferencesService implements OnModuleInit {
+  private readonly logger = new Logger(UserPreferencesService.name);
+
   constructor(
     @InjectRepository(UserPreference)
     private readonly preferencesRepository: Repository<UserPreference>,
   ) {}
+
+  /**
+   * Goal labels used to be saved with an emoji in front ("💰 Save More").
+   * Strip them from already-saved rows once at startup; does nothing when no row needs it.
+   */
+  async onModuleInit(): Promise<void> {
+    try {
+      const result = await this.preferencesRepository.query(`
+        UPDATE user_preferences
+        SET "primaryGoals" = ARRAY(
+              SELECT btrim(regexp_replace(goal, '^[^[:alnum:]]+', ''))
+              FROM unnest("primaryGoals") AS goal
+            ),
+            "primaryGoal" = btrim(regexp_replace("primaryGoal", '^[^[:alnum:]]+', ''))
+        WHERE EXISTS (SELECT 1 FROM unnest("primaryGoals") AS goal WHERE goal ~ '^[^[:alnum:]]')
+           OR "primaryGoal" ~ '^[^[:alnum:]]'
+      `);
+      const updated = Array.isArray(result) ? Number(result[1] ?? 0) : 0;
+
+      if (updated > 0) {
+        this.logger.log(`Removed emoji from saved goal labels for ${updated} user(s).`);
+      }
+    } catch (error) {
+      this.logger.warn(`Could not clean saved goal labels: ${(error as Error).message}`);
+    }
+  }
 
   async findByUser(user: User): Promise<UserPreference | null> {
     return this.preferencesRepository.findOne({
@@ -39,8 +74,8 @@ export class UserPreferencesService {
     const preferences = existing ?? this.preferencesRepository.create({ user });
 
     if (input.primaryGoals !== undefined) {
-      preferences.primaryGoals = input.primaryGoals;
-      preferences.primaryGoal = input.primaryGoals[0] ?? null;
+      preferences.primaryGoals = cleanLabels(input.primaryGoals);
+      preferences.primaryGoal = preferences.primaryGoals[0] ?? null;
     }
 
     if (input.preferredCurrency !== undefined) {
@@ -52,11 +87,12 @@ export class UserPreferencesService {
     }
 
     if (input.notificationPreferences !== undefined) {
-      preferences.notificationPreferences = input.notificationPreferences;
-      preferences.notificationsEnabled = input.notificationPreferences.length > 0;
-      preferences.dailyExpenseReminder = input.notificationPreferences.includes('Smart Reminders');
-      preferences.dailySavingsReminder = input.notificationPreferences.includes('Savings Goal Alerts');
-      preferences.budgetAlertsEnabled = input.notificationPreferences.includes('Weekly Financial Summary');
+      const notificationLabels = cleanLabels(input.notificationPreferences);
+      preferences.notificationPreferences = notificationLabels;
+      preferences.notificationsEnabled = notificationLabels.length > 0;
+      preferences.dailyExpenseReminder = notificationLabels.includes('Smart Reminders');
+      preferences.dailySavingsReminder = notificationLabels.includes('Savings Goal Alerts');
+      preferences.budgetAlertsEnabled = notificationLabels.includes('Weekly Financial Summary');
     }
 
     if (input.onboardingCompleted !== undefined) {

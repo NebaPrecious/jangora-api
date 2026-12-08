@@ -7,9 +7,11 @@ import databaseConfig from './config/database.config';
 import { UsersModule } from './users/users.module';
 import { UserPreferencesModule } from './user-preferences/user-preferences.module';
 import { AuthModule } from './auth/auth.module';
+import { BalanceModule } from './balance/balance.module';
 import { BudgetModule } from './budget/budget.module';
 import { ChatbotModule } from './chatbot/chatbot.module';
 import { ExpensesModule } from './expenses/expenses.module';
+import { IncomeModule } from './income/income.module';
 import { SavingsModule } from './savings/savings.module';
 
 @Module({
@@ -50,6 +52,10 @@ import { SavingsModule } from './savings/savings.module';
     BudgetModule,
 
     ChatbotModule,
+
+    IncomeModule,
+
+    BalanceModule,
   ],
 })
 export class AppModule {}

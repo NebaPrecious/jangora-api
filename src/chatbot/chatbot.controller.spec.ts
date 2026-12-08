@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 
 import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
+import { UserPreferencesService } from '../user-preferences/user-preferences.service';
 import { UsersService } from '../users/users.service';
 import { ChatbotController } from './chatbot.controller';
 import { ChatbotService } from './chatbot.service';
@@ -22,7 +23,10 @@ describe('ChatbotController', () => {
     getSessionForUser: jest.fn(),
     deleteSessionForUser: jest.fn(),
     sendMessageForUser: jest.fn(),
+    scanReceiptForUser: jest.fn(),
+    saveReceiptForUser: jest.fn(),
   };
+  const userPreferencesService = { getForUser: jest.fn() };
   const request = { user: { uid: 'firebase-uid' } } as any;
   const id = '11111111-1111-4111-8111-111111111111';
 
@@ -35,6 +39,7 @@ describe('ChatbotController', () => {
       providers: [
         { provide: UsersService, useValue: usersService },
         { provide: ChatbotService, useValue: chatbotService },
+        { provide: UserPreferencesService, useValue: userPreferencesService },
         { provide: FirebaseAdminService, useValue: { verifyIdToken: jest.fn() } },
       ],
     }).compile();
@@ -90,5 +95,64 @@ describe('ChatbotController', () => {
     usersService.findByFirebaseUid.mockResolvedValue(null);
 
     await expect(controller.createSession(request)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  describe('receipts', () => {
+    const photo = (overrides: Partial<{ mimetype: string; size: number; buffer: Buffer }> = {}) => ({
+      buffer: Buffer.from('img'),
+      mimetype: 'image/png',
+      size: 3,
+      ...overrides,
+    });
+
+    it('rejects a request without a photo', async () => {
+      await expect(controller.scanReceipt(request, id, undefined)).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('rejects files that are not supported images', async () => {
+      await expect(controller.scanReceipt(request, id, photo({ mimetype: 'application/pdf' }))).rejects.toThrow(
+        'JPG, PNG, WEBP or GIF',
+      );
+    });
+
+    it('rejects photos over 5 MB', async () => {
+      await expect(controller.scanReceipt(request, id, photo({ size: 6 * 1024 * 1024 }))).rejects.toThrow('under 5 MB');
+    });
+
+    it('passes the photo and the preferred currency to the service', async () => {
+      userPreferencesService.getForUser.mockResolvedValue({ preferredCurrency: 'usd' });
+      chatbotService.scanReceiptForUser.mockResolvedValue({ ok: true });
+
+      await controller.scanReceipt(request, id, photo());
+
+      expect(chatbotService.scanReceiptForUser).toHaveBeenCalledWith(
+        user,
+        id,
+        { buffer: expect.any(Buffer), mimetype: 'image/png' },
+        'USD',
+      );
+    });
+
+    it('validates the changes sent with a receipt save', async () => {
+      await expect(controller.saveReceipt(request, id, id, { amount: '-3' })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(controller.saveReceipt(request, id, id, { userId: 'x' })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(controller.saveReceipt(request, id, 'not-a-uuid', {})).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('saves a receipt with cleaned-up changes', async () => {
+      chatbotService.saveReceiptForUser.mockResolvedValue({ ok: true });
+
+      await controller.saveReceipt(request, id, id, { amount: 2500, currency: 'xaf', category: 'Transport' });
+
+      expect(chatbotService.saveReceiptForUser).toHaveBeenCalledWith(user, id, id, {
+        amount: '2500.00',
+        currency: 'XAF',
+        category: 'Transport',
+      });
+    });
   });
 });

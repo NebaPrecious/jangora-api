@@ -1,12 +1,49 @@
-import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  NotFoundException,
+  Param,
+  PayloadTooLargeException,
+  Post,
+  Req,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
-import { ChatbotService } from './chatbot.service';
+import {
+  rejectUnknownKeys,
+  validateCurrencyCode,
+  validateDateValue,
+  validateEnumValue,
+  validateMoneyAmount,
+  validateOptionalNote,
+  validateUuid,
+} from '../common/input-validators';
+import { ExpenseCategory } from '../expenses/entities/expense.entity';
+import { UserPreferencesService } from '../user-preferences/user-preferences.service';
+import { ChatbotService, ReceiptImageType, ReceiptSaveInput } from './chatbot.service';
 import type { SendMessageDto } from './dto/send-message.dto';
+
+const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
+const RECEIPT_IMAGE_TYPES: ReceiptImageType[] = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+const RECEIPT_FIELDS = ['amount', 'currency', 'category', 'date', 'note'];
+
+/** The parts of an uploaded file (multer) this controller uses. */
+interface UploadedImage {
+  buffer: Buffer;
+  mimetype: string;
+  size: number;
+}
 
 interface AuthenticatedRequest extends Request {
   user: DecodedIdToken;
@@ -20,6 +57,7 @@ export class ChatbotController {
   constructor(
     private readonly chatbotService: ChatbotService,
     private readonly usersService: UsersService,
+    private readonly userPreferencesService: UserPreferencesService,
   ) {}
 
   @Post('sessions')
@@ -51,6 +89,72 @@ export class ChatbotController {
   async sendMessage(@Req() request: AuthenticatedRequest, @Param('id') id: string, @Body() body: SendMessageDto) {
     const user = await this.getAuthenticatedUser(request);
     return this.chatbotService.sendMessageForUser(user, this.validateId(id), this.validateContent(body.content));
+  }
+
+  @Post('sessions/:id/receipt')
+  @UseInterceptors(FileInterceptor('image', { limits: { fileSize: MAX_RECEIPT_BYTES, files: 1 } }))
+  async scanReceipt(
+    @Req() request: AuthenticatedRequest,
+    @Param('id') id: string,
+    @UploadedFile() file: UploadedImage | undefined,
+  ) {
+    const user = await this.getAuthenticatedUser(request);
+    const sessionId = this.validateId(id);
+
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('Please choose a receipt photo.');
+    }
+
+    if (file.size > MAX_RECEIPT_BYTES) {
+      throw new PayloadTooLargeException('That photo is too large. Please use one under 5 MB.');
+    }
+
+    if (!RECEIPT_IMAGE_TYPES.includes(file.mimetype as ReceiptImageType)) {
+      throw new BadRequestException('Please use a JPG, PNG, WEBP or GIF photo.');
+    }
+
+    const preferences = await this.userPreferencesService.getForUser(user);
+    return this.chatbotService.scanReceiptForUser(
+      user,
+      sessionId,
+      { buffer: file.buffer, mimetype: file.mimetype as ReceiptImageType },
+      (preferences.preferredCurrency || 'XAF').toUpperCase(),
+    );
+  }
+
+  @Post('sessions/:id/messages/:messageId/receipt/save')
+  async saveReceipt(
+    @Req() request: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Param('messageId') messageId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const user = await this.getAuthenticatedUser(request);
+    return this.chatbotService.saveReceiptForUser(
+      user,
+      this.validateId(id),
+      validateUuid(messageId, 'Receipt was not found.'),
+      this.validateReceiptChanges(body),
+    );
+  }
+
+  private validateReceiptChanges(body: Record<string, unknown> | undefined): ReceiptSaveInput {
+    rejectUnknownKeys(body, RECEIPT_FIELDS, 'Unsupported receipt field was provided.');
+    const changes: ReceiptSaveInput = {};
+
+    if (body?.amount !== undefined) changes.amount = validateMoneyAmount(body.amount);
+    if (body?.currency !== undefined) changes.currency = validateCurrencyCode(body.currency);
+    if (body?.category !== undefined) {
+      changes.category = validateEnumValue(
+        body.category,
+        Object.values(ExpenseCategory),
+        'Please choose a valid expense category.',
+      );
+    }
+    if (body?.date !== undefined) changes.date = validateDateValue(body.date, 'Please choose a valid expense date.');
+    if (body?.note !== undefined) changes.note = validateOptionalNote(body.note, 'Expense note');
+
+    return changes;
   }
 
   private async getAuthenticatedUser(request: AuthenticatedRequest): Promise<User> {
