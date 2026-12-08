@@ -9,6 +9,8 @@ import {
 } from 'typeorm';
 
 import { Budget } from '../../budget/entities/budget.entity';
+import { ChatMessage } from '../../chatbot/entities/chat-message.entity';
+import { ChatSession } from '../../chatbot/entities/chat-session.entity';
 import { Expense } from '../../expenses/entities/expense.entity';
 import { DailySavings } from '../../savings/entities/daily-savings.entity';
 import { DailySavingsPlan } from '../../savings/entities/daily-savings-plan.entity';
@@ -54,6 +56,12 @@ export class User {
 
   @OneToMany(() => Budget, (budget) => budget.user)
   budgets: Budget[];
+
+  @OneToMany(() => ChatSession, (session) => session.user)
+  chatSessions: ChatSession[];
+
+  @OneToMany(() => ChatMessage, (message) => message.user)
+  chatMessages: ChatMessage[];
 
   @CreateDateColumn()
   createdAt: Date;

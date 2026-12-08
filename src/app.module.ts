@@ -2,11 +2,13 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
+import anthropicConfig from './config/anthropic.config';
 import databaseConfig from './config/database.config';
 import { UsersModule } from './users/users.module';
 import { UserPreferencesModule } from './user-preferences/user-preferences.module';
 import { AuthModule } from './auth/auth.module';
 import { BudgetModule } from './budget/budget.module';
+import { ChatbotModule } from './chatbot/chatbot.module';
 import { ExpensesModule } from './expenses/expenses.module';
 import { SavingsModule } from './savings/savings.module';
 
@@ -14,7 +16,7 @@ import { SavingsModule } from './savings/savings.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      load: [databaseConfig],
+      load: [databaseConfig, anthropicConfig],
     }),
 
     TypeOrmModule.forRootAsync({
@@ -46,6 +48,8 @@ import { SavingsModule } from './savings/savings.module';
     SavingsModule,
 
     BudgetModule,
+
+    ChatbotModule,
   ],
 })
 export class AppModule {}
