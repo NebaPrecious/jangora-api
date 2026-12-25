@@ -1,11 +1,11 @@
 import { categoryLabel, Language } from '../common/language';
-import { ExpenseCategory } from '../expenses/entities/expense.entity';
 import { CategoryBudgets } from './entities/budget.entity';
 
 export type BudgetStatus = 'on-track' | 'warning' | 'over';
 
 export interface CategoryEvaluation {
-  category: ExpenseCategory;
+  /** Built-in or custom category name. */
+  category: string;
   budget: number;
   spent: number;
   remaining: number;
@@ -52,9 +52,9 @@ export type EvaluationWording = 'monthly' | 'weekly';
 export function evaluateBudget(input: {
   currency: string;
   totalBudget: number;
-  categoryBudgets: CategoryBudgets | Partial<Record<ExpenseCategory, number>>;
+  categoryBudgets: CategoryBudgets | Record<string, number>;
   totalSpent: number;
-  spentByCategory: Map<ExpenseCategory, number>;
+  spentByCategory: Map<string, number>;
   wording?: EvaluationWording;
   /** Language the suggestions are written in (English when left out). */
   language?: Language;
@@ -65,11 +65,11 @@ export function evaluateBudget(input: {
     .filter(([, amount]) => toMoneyNumber(amount) > 0)
     .map(([category, amount]) => {
       const budgetAmount = toMoneyNumber(amount);
-      const spent = input.spentByCategory.get(category as ExpenseCategory) ?? 0;
+      const spent = input.spentByCategory.get(category) ?? 0;
       const percent = percentUsed(spent, budgetAmount);
 
       return {
-        category: category as ExpenseCategory,
+        category,
         budget: budgetAmount,
         spent,
         remaining: toMoneyNumber(budgetAmount - spent),

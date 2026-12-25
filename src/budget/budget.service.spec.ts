@@ -122,21 +122,22 @@ describe('BudgetService', () => {
   });
 
   describe('updating', () => {
-    it('upserts the current budget with partial fields, including the carry-over switch', async () => {
-      const existing = { month: 7, year: 2026, totalBudget: '0.00', currency: 'XAF', categoryBudgets: { Food: '50.00' }, carryOverEnabled: false };
+    it('upserts the current budget with partial fields, replacing the category budgets wholesale', async () => {
+      const existing = { month: 7, year: 2026, totalBudget: '0.00', currency: 'XAF', categoryBudgets: { 'Food & Drinks': '50.00' }, carryOverEnabled: false };
       budgetRepository.findOne.mockResolvedValue(existing);
       budgetRepository.save.mockImplementation(async (value) => value);
 
       await expect(
         service.upsertCurrentBudgetForUser(
           user,
-          { totalBudget: '400.00', categoryBudgets: { Transport: '30.00' }, carryOverEnabled: true },
+          { totalBudget: '400.00', categoryBudgets: { Transportation: '30.00' }, carryOverEnabled: true },
           now,
         ),
       ).resolves.toEqual(
         expect.objectContaining({
           totalBudget: '400.00',
-          categoryBudgets: { Food: '50.00', Transport: '30.00' },
+          // "Food & Drinks" was left out of the update, so it no longer has a budget.
+          categoryBudgets: { Transportation: '30.00' },
           carryOverEnabled: true,
         }),
       );
@@ -151,6 +152,15 @@ describe('BudgetService', () => {
       expect(budgetRepository.findOne).toHaveBeenCalledWith({
         where: expect.objectContaining({ currency: 'EUR' }),
       });
+    });
+
+    it('keeps the category budgets when the update does not include them', async () => {
+      budgetRepository.findOne.mockResolvedValue({ currency: 'XAF', totalBudget: '0.00', categoryBudgets: { Church: '20.00' } });
+      budgetRepository.save.mockImplementation(async (value) => value);
+
+      await expect(service.upsertCurrentBudgetForUser(user, { totalBudget: '10.00' }, now)).resolves.toEqual(
+        expect.objectContaining({ totalBudget: '10.00', categoryBudgets: { Church: '20.00' } }),
+      );
     });
   });
 
@@ -196,14 +206,14 @@ describe('BudgetService', () => {
     it("writes the suggestions in the user's language", async () => {
       userPreferencesService.getLanguageForUser.mockResolvedValue('fr');
       budgetRepository.findOne.mockResolvedValue({
-        month: 7, year: 2026, totalBudget: '1000.00', currency: 'XAF', categoryBudgets: { Food: '100.00' }, carryOverEnabled: false,
+        month: 7, year: 2026, totalBudget: '1000.00', currency: 'XAF', categoryBudgets: { 'Food & Drinks': '100.00' }, carryOverEnabled: false,
       });
-      expensesService.getSpendingForPeriod.mockResolvedValue(spending(120, { Food: 120 }));
+      expensesService.getSpendingForPeriod.mockResolvedValue(spending(120, { 'Food & Drinks': 120 }));
 
       const evaluation = await service.getEvaluationForUser(user, now);
 
       expect(evaluation.suggestions).toContain(
-        'Vous avez dépassé votre budget Alimentation de 20 %. Pensez à réduire vos dépenses dans cette catégorie.',
+        'Vous avez dépassé votre budget Alimentation et boissons de 20 %. Pensez à réduire vos dépenses dans cette catégorie.',
       );
     });
 

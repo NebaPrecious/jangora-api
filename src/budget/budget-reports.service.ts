@@ -4,11 +4,11 @@ import { Repository } from 'typeorm';
 
 import { getPeriodWindow } from '../analytics/analytics-periods';
 import { DEFAULT_TIME_ZONE, getLocalClock, startOfLocalDay } from '../common/time-zone';
-import { ExpenseCategory } from '../expenses/entities/expense.entity';
 import { ExpensesService } from '../expenses/expenses.service';
 import { User } from '../users/entities/user.entity';
 import { BudgetStatus, CategoryEvaluation, evaluateBudget, toMoneyNumber } from './budget-evaluation';
-import { BudgetService } from './budget.service';
+import { budgetPeriodFields } from './budget-period';
+import { BudgetEvaluation, BudgetService } from './budget.service';
 import { Budget } from './entities/budget.entity';
 
 export interface BudgetReport {
@@ -32,7 +32,6 @@ export interface BudgetReport {
 }
 
 const MONTHS_LISTED = 12;
-const CATEGORY_KEYS = Object.values(ExpenseCategory);
 
 function pad(value: number): string {
   return String(value).padStart(2, '0');
@@ -145,7 +144,7 @@ export class BudgetReportsService {
     ]);
 
     let totalBudget = 0;
-    const categoryBudgets: Partial<Record<ExpenseCategory, number>> = {};
+    const categoryBudgets: Record<string, number> = {};
 
     monthsTouched.forEach((monthDay, index) => {
       const budget = budgets[index];
@@ -155,8 +154,9 @@ export class BudgetReportsService {
       const share = daysThisMonth / daysInMonth(monthDay.year, monthDay.month);
 
       totalBudget += toMoneyNumber(budget.totalBudget) * share;
-      for (const category of CATEGORY_KEYS) {
-        const amount = toMoneyNumber(budget.categoryBudgets?.[category]);
+      // Every category with a budget, built-in or custom.
+      for (const [category, value] of Object.entries(budget.categoryBudgets ?? {})) {
+        const amount = toMoneyNumber(value);
         if (amount > 0) {
           categoryBudgets[category] = (categoryBudgets[category] ?? 0) + amount * share;
         }
@@ -181,6 +181,36 @@ export class BudgetReportsService {
       hasBudget: this.hasBudgetAmounts(figures.totalBudget, figures.categories.length),
       availablePeriods: available,
       ...figures,
+    };
+  }
+
+  /**
+   * GET /budget/evaluation?period=week: the current week (Monday to Sunday) measured the same way as the
+   * weekly report, so both screens show the same numbers.
+   */
+  async getWeekEvaluation(
+    user: User,
+    now = new Date(),
+    timeZone = DEFAULT_TIME_ZONE,
+    currencyInput?: string,
+  ): Promise<BudgetEvaluation> {
+    // Makes sure this month's budget exists (a new month starts from the last one) before the week reads it.
+    const budget = await this.budgetService.getCurrentBudgetForUser(user, now, timeZone, currencyInput);
+    const report = await this.getWeeklyReport(user, undefined, now, timeZone, budget.currency);
+
+    return {
+      month: budget.month,
+      year: budget.year,
+      carryOverEnabled: budget.carryOverEnabled,
+      currency: report.currency,
+      totalBudget: report.totalBudget,
+      totalSpent: report.totalSpent,
+      totalRemaining: report.totalRemaining,
+      percentUsed: report.percentUsed,
+      status: report.status,
+      categories: report.categories,
+      suggestions: report.suggestions,
+      ...budgetPeriodFields('week', report.from, report.to, getLocalClock(now, timeZone).date, report.totalRemaining),
     };
   }
 

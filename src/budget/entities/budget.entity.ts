@@ -10,9 +10,8 @@ import {
 } from 'typeorm';
 
 import { User } from '../../users/entities/user.entity';
-import { ExpenseCategory } from '../../expenses/entities/expense.entity';
-
-export type CategoryBudgets = Partial<Record<ExpenseCategory, string>>;
+/** Amount per category name (built-in or the user's custom categories), as 2-decimal strings. */
+export type CategoryBudgets = Record<string, string>;
 
 @Entity('budgets')
 // One budget per user, month and currency: a user can budget in several currencies side by side.

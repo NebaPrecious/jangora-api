@@ -3,12 +3,13 @@ import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
+import { CategoriesService, CategoryResolver } from '../categories/categories.service';
 import { NotifyAfter } from '../common/notify-after.decorator';
 import { UserTimeZone } from '../common/time-zone';
-import { ExpenseCategory } from '../expenses/entities/expense.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { BudgetCarryOverService } from './budget-carry-over.service';
+import { BUDGET_PERIODS, BudgetPeriod } from './budget-period';
 import { BudgetReportsService } from './budget-reports.service';
 import { BudgetService, BudgetSettingsInput } from './budget.service';
 import { CategoryBudgets } from './entities/budget.entity';
@@ -19,7 +20,6 @@ interface AuthenticatedRequest extends Request {
 }
 
 const BUDGET_KEYS = ['totalBudget', 'currency', 'categoryBudgets', 'carryOverEnabled'];
-const EXPENSE_CATEGORIES = Object.values(ExpenseCategory);
 
 @Controller('budget')
 @UseGuards(FirebaseAuthGuard)
@@ -29,6 +29,7 @@ export class BudgetController {
     private readonly carryOverService: BudgetCarryOverService,
     private readonly reportsService: BudgetReportsService,
     private readonly usersService: UsersService,
+    private readonly categoriesService: CategoriesService,
   ) {}
 
   @Get()
@@ -49,17 +50,37 @@ export class BudgetController {
     @UserTimeZone() timeZone: string,
   ) {
     const user = await this.getAuthenticatedUser(request);
-    return this.budgetService.upsertCurrentBudgetForUser(user, this.validateSettings(body), new Date(), timeZone);
+    const resolveCategory = await this.categoriesService.resolverForUser(user);
+    return this.budgetService.upsertCurrentBudgetForUser(user, this.validateSettings(body, resolveCategory), new Date(), timeZone);
   }
 
+  /** ?period=month (default) or week. */
   @Get('evaluation')
   async getEvaluation(
     @Req() request: AuthenticatedRequest,
     @UserTimeZone() timeZone: string,
     @Query('currency') currency?: string,
+    @Query('period') period?: string,
   ) {
     const user = await this.getAuthenticatedUser(request);
-    return this.budgetService.getEvaluationForUser(user, new Date(), timeZone, this.optionalCurrency(currency));
+    const chosenPeriod = this.optionalPeriod(period);
+    const chosenCurrency = this.optionalCurrency(currency);
+
+    return chosenPeriod === 'week'
+      ? this.reportsService.getWeekEvaluation(user, new Date(), timeZone, chosenCurrency)
+      : this.budgetService.getEvaluationForUser(user, new Date(), timeZone, chosenCurrency);
+  }
+
+  private optionalPeriod(value: string | undefined): BudgetPeriod {
+    if (value === undefined || value === '') {
+      return 'month';
+    }
+
+    if (!BUDGET_PERIODS.includes(value as BudgetPeriod)) {
+      throw new BadRequestException('period must be month or week.');
+    }
+
+    return value as BudgetPeriod;
   }
 
   /** The currencies the user has budgets in (preferred first) — for the currency switcher. */
@@ -133,7 +154,7 @@ export class BudgetController {
     return user;
   }
 
-  private validateSettings(body: BudgetSettingsDto): BudgetSettingsInput {
+  private validateSettings(body: BudgetSettingsDto, resolveCategory: CategoryResolver): BudgetSettingsInput {
     this.rejectUnsupportedBodyKeys(body);
 
     if (!body || Object.keys(body).length === 0) {
@@ -144,7 +165,7 @@ export class BudgetController {
 
     if (body.totalBudget !== undefined) input.totalBudget = this.validateNonNegativeAmount(body.totalBudget);
     if (body.currency !== undefined) input.currency = this.validateCurrency(body.currency);
-    if (body.categoryBudgets !== undefined) input.categoryBudgets = this.validateCategoryBudgets(body.categoryBudgets);
+    if (body.categoryBudgets !== undefined) input.categoryBudgets = this.validateCategoryBudgets(body.categoryBudgets, resolveCategory);
     if (body.carryOverEnabled !== undefined) {
       if (typeof body.carryOverEnabled !== 'boolean') {
         throw new BadRequestException('carryOverEnabled must be true or false.');
@@ -156,7 +177,12 @@ export class BudgetController {
     return input;
   }
 
-  private validateCategoryBudgets(value: Record<string, unknown>): CategoryBudgets {
+  /**
+   * The full set of category budgets (it replaces the stored one). Keys are built-in category names or
+   * the user's custom ones, in any case, stored under the canonical name; two keys naming the same
+   * category (e.g. "Food" and "Food & Drinks") are added up.
+   */
+  private validateCategoryBudgets(value: Record<string, unknown>, resolveCategory: CategoryResolver): CategoryBudgets {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
       throw new BadRequestException('Please provide valid category budgets.');
     }
@@ -164,11 +190,11 @@ export class BudgetController {
     const categoryBudgets: CategoryBudgets = {};
 
     for (const [category, amount] of Object.entries(value)) {
-      if (!EXPENSE_CATEGORIES.includes(category as ExpenseCategory)) {
-        throw new BadRequestException('Please choose a valid expense category.');
-      }
+      const name = resolveCategory(category);
+      const validAmount = this.validateNonNegativeAmount(amount);
 
-      categoryBudgets[category as ExpenseCategory] = this.validateNonNegativeAmount(amount);
+      categoryBudgets[name] =
+        categoryBudgets[name] === undefined ? validAmount : (Number(categoryBudgets[name]) + Number(validAmount)).toFixed(2);
     }
 
     return categoryBudgets;

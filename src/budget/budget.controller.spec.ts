@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 
+import { CategoriesService } from '../categories/categories.service';
 import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
 import { UsersService } from '../users/users.service';
 import { BudgetCarryOverService } from './budget-carry-over.service';
@@ -27,10 +28,12 @@ describe('BudgetController', () => {
   const carryOverService = { getOffer: jest.fn(), moveToSavings: jest.fn(), dismiss: jest.fn() };
   const reportsService = { getMonthlyReport: jest.fn(), getWeeklyReport: jest.fn() };
   const request = { user: { uid: 'firebase-uid' } } as any;
+  const categoriesRepository = { find: jest.fn() };
 
   beforeEach(async () => {
     jest.resetAllMocks();
     usersService.findByFirebaseUid.mockResolvedValue(user);
+    categoriesRepository.find.mockResolvedValue([{ id: 'cat-1', userId: user.id, name: 'Church', nameKey: 'church', color: '#2A9D8F' }]);
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [BudgetController],
@@ -39,6 +42,7 @@ describe('BudgetController', () => {
         { provide: BudgetService, useValue: budgetService },
         { provide: BudgetCarryOverService, useValue: carryOverService },
         { provide: BudgetReportsService, useValue: reportsService },
+        { provide: CategoriesService, useValue: new CategoriesService(categoriesRepository as any) },
         { provide: FirebaseAdminService, useValue: { verifyIdToken: jest.fn() } },
       ],
     }).compile();
@@ -71,7 +75,7 @@ describe('BudgetController', () => {
       controller.updateBudget(request, {
         totalBudget: 500,
         currency: 'xaf',
-        categoryBudgets: { Food: 100, Transport: '50.5' },
+        categoryBudgets: { 'Food & Drinks': 100, Transportation: '50.5' },
       }, 'Africa/Douala'),
     ).resolves.toEqual({ id: 'budget-id' });
 
@@ -80,7 +84,7 @@ describe('BudgetController', () => {
       {
         totalBudget: '500.00',
         currency: 'XAF',
-        categoryBudgets: { Food: '100.00', Transport: '50.50' },
+        categoryBudgets: { 'Food & Drinks': '100.00', Transportation: '50.50' },
       },
       expect.any(Date),
       'Africa/Douala',
@@ -91,6 +95,32 @@ describe('BudgetController', () => {
     await expect(
       controller.updateBudget(request, { categoryBudgets: { NotACategory: 10 } } as any, 'Africa/Douala'),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it("accepts the user's custom categories and old or differently-cased names, stored canonically", async () => {
+    budgetService.upsertCurrentBudgetForUser.mockResolvedValue({ id: 'budget-id' });
+
+    await controller.updateBudget(
+      request,
+      { categoryBudgets: { church: 20, 'health': '5', Food: 100, 'food & drinks': '50.5', Bills: 0 } },
+      'Africa/Douala',
+    );
+
+    expect(budgetService.upsertCurrentBudgetForUser).toHaveBeenCalledWith(
+      user,
+      // "Food" and "food & drinks" are the same category: added up.
+      { categoryBudgets: { Church: '20.00', Health: '5.00', 'Food & Drinks': '150.50', Housing: '0.00' } },
+      expect.any(Date),
+      'Africa/Douala',
+    );
+  });
+
+  it('accepts an empty categoryBudgets (clears every category budget)', async () => {
+    budgetService.upsertCurrentBudgetForUser.mockResolvedValue({ id: 'budget-id' });
+
+    await controller.updateBudget(request, { categoryBudgets: {} }, 'Africa/Douala');
+
+    expect(budgetService.upsertCurrentBudgetForUser).toHaveBeenCalledWith(user, { categoryBudgets: {} }, expect.any(Date), 'Africa/Douala');
   });
 
   it('rejects a negative budget amount', async () => {

@@ -93,6 +93,17 @@ describe('BudgetReportsService', () => {
       expect(report.suggestions.join(' ')).toContain('weekly');
     });
 
+    it("includes the user's custom categories", async () => {
+      budgetRepository.findOne.mockImplementation(async ({ where }: any) =>
+        where.month === 12 ? budget(2026, 12, '0.00', { Church: '3100.00', 'Food & Drinks': '0.00' }) : null,
+      );
+      expensesService.getSpendingForPeriod.mockResolvedValue(spending(100, { Church: 100 }));
+
+      const report = await service.getWeeklyReport(user, '2026-11-30', now);
+
+      expect(report.categories).toEqual([expect.objectContaining({ category: 'Church', budget: 600, spent: 100 })]);
+    });
+
     it('uses both months for a week that spans two', async () => {
       budgetRepository.findOne.mockImplementation(async ({ where }: any) =>
         where.month === 11 ? budget(2026, 11, '30000.00') : budget(2026, 12, '31000.00'),

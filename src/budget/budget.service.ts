@@ -2,11 +2,12 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { LessThan, QueryFailedError, Repository } from 'typeorm';
 
-import { DEFAULT_TIME_ZONE, getMonthRange } from '../common/time-zone';
+import { DEFAULT_TIME_ZONE, getLocalClock, getMonthRange } from '../common/time-zone';
 import { ExpensesService } from '../expenses/expenses.service';
 import { UserPreferencesService } from '../user-preferences/user-preferences.service';
 import { User } from '../users/entities/user.entity';
 import { BudgetStatus, CategoryEvaluation, evaluateBudget, toMoneyNumber } from './budget-evaluation';
+import { BudgetPeriodFields, budgetPeriodFields, monthBounds } from './budget-period';
 import { Budget, CategoryBudgets } from './entities/budget.entity';
 
 export type { BudgetStatus, CategoryEvaluation } from './budget-evaluation';
@@ -19,7 +20,7 @@ export interface BudgetSettingsInput {
   carryOverEnabled?: boolean;
 }
 
-export interface BudgetEvaluation {
+export interface BudgetEvaluation extends BudgetPeriodFields {
   month: number;
   year: number;
   currency: string;
@@ -64,9 +65,8 @@ export class BudgetService {
 
     if (input.totalBudget !== undefined) budget.totalBudget = input.totalBudget;
     if (input.carryOverEnabled !== undefined) budget.carryOverEnabled = input.carryOverEnabled;
-    if (input.categoryBudgets !== undefined) {
-      budget.categoryBudgets = { ...budget.categoryBudgets, ...input.categoryBudgets };
-    }
+    // The app sends the whole set (categories left out have no budget), so it replaces the stored one.
+    if (input.categoryBudgets !== undefined) budget.categoryBudgets = { ...input.categoryBudgets };
 
     return this.budgetRepository.save(budget);
   }
@@ -93,7 +93,15 @@ export class BudgetService {
       language,
     });
 
-    return { month: budget.month, year: budget.year, carryOverEnabled: budget.carryOverEnabled, ...figures };
+    const bounds = monthBounds(budget.year, budget.month);
+
+    return {
+      month: budget.month,
+      year: budget.year,
+      carryOverEnabled: budget.carryOverEnabled,
+      ...figures,
+      ...budgetPeriodFields('month', bounds.start, bounds.end, getLocalClock(now, timeZone).date, figures.totalRemaining),
+    };
   }
 
   /**
