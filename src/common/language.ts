@@ -32,18 +32,29 @@ export function localeOf(language: Language): string {
 
 const CATEGORY_LABELS: Record<Language, Record<string, string>> = {
   en: {},
+  // Built-in categories (src/expenses/entities/expense.entity.ts ExpenseCategory). Custom categories
+  // are the user's own words and are shown as they typed them.
   fr: {
+    'Food & Drinks': 'Alimentation et boissons',
+    Shopping: 'Achats',
+    Housing: 'Logement',
+    Vehicle: 'Véhicule',
+    Transportation: 'Transport',
+    'Life & Entertainment': 'Vie et loisirs',
+    Communication: 'Communication',
+    Investments: 'Investissements',
+    'Financial expenses': 'Frais financiers',
+    Health: 'Santé',
+    Other: 'Autre',
+    // Old names (renamed in stored data at startup), with the labels they always had.
     Food: 'Alimentation',
     Transport: 'Transport',
     Bills: 'Factures',
-    Health: 'Santé',
     Entertainment: 'Loisirs',
-    Shopping: 'Achats',
-    Other: 'Autre',
   },
 };
 
-/** An expense category as people read it ("Food" → "Alimentation"). The stored value stays English. */
+/** An expense category as people read it ("Food & Drinks" → "Alimentation et boissons"). The stored value stays English. */
 export function categoryLabel(language: Language, category: string): string {
   return CATEGORY_LABELS[language][category] ?? category;
 }

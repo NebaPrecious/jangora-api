@@ -18,20 +18,19 @@ import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
+import { CategoriesService, CategoryResolver } from '../categories/categories.service';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import {
   rejectUnknownKeys,
   validateCurrencyCode,
   validateDateValue,
-  validateEnumValue,
   validateMoneyAmount,
   validateOptionalNote,
   validateUuid,
 } from '../common/input-validators';
 import { NotifyAfter } from '../common/notify-after.decorator';
 import { UserTimeZone } from '../common/time-zone';
-import { ExpenseCategory } from '../expenses/entities/expense.entity';
 import { UserPreferencesService } from '../user-preferences/user-preferences.service';
 import { ChatbotService, ReceiptImageType, ReceiptSaveInput } from './chatbot.service';
 import type { SendMessageDto } from './dto/send-message.dto';
@@ -60,6 +59,7 @@ export class ChatbotController {
     private readonly chatbotService: ChatbotService,
     private readonly usersService: UsersService,
     private readonly userPreferencesService: UserPreferencesService,
+    private readonly categoriesService: CategoriesService,
   ) {}
 
   @Post('sessions')
@@ -147,23 +147,18 @@ export class ChatbotController {
       user,
       this.validateId(id),
       validateUuid(messageId, 'Receipt was not found.'),
-      this.validateReceiptChanges(body),
+      this.validateReceiptChanges(body, await this.categoriesService.resolverForUser(user)),
     );
   }
 
-  private validateReceiptChanges(body: Record<string, unknown> | undefined): ReceiptSaveInput {
+  /** The category may be a built-in one or one of the user's own (any case; stored canonically). */
+  private validateReceiptChanges(body: Record<string, unknown> | undefined, resolveCategory: CategoryResolver): ReceiptSaveInput {
     rejectUnknownKeys(body, RECEIPT_FIELDS, 'Unsupported receipt field was provided.');
     const changes: ReceiptSaveInput = {};
 
     if (body?.amount !== undefined) changes.amount = validateMoneyAmount(body.amount);
     if (body?.currency !== undefined) changes.currency = validateCurrencyCode(body.currency);
-    if (body?.category !== undefined) {
-      changes.category = validateEnumValue(
-        body.category,
-        Object.values(ExpenseCategory),
-        'Please choose a valid expense category.',
-      );
-    }
+    if (body?.category !== undefined) changes.category = resolveCategory(body.category);
     if (body?.date !== undefined) changes.date = validateDateValue(body.date, 'Please choose a valid expense date.');
     if (body?.note !== undefined) changes.note = validateOptionalNote(body.note, 'Expense note');
 

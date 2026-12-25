@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { Repository } from 'typeorm';
 import type Anthropic from '@anthropic-ai/sdk';
 
+import { findBuiltInCategory, migrateCategoryName } from '../categories/category-names';
 import { Expense, ExpenseCategory } from '../expenses/entities/expense.entity';
 import { ExpensesService } from '../expenses/expenses.service';
 import { DEFAULT_TIME_ZONE } from '../common/time-zone';
@@ -52,6 +53,7 @@ const RECEIPT_TOOL: Anthropic.Tool = {
       },
       category: {
         type: 'string',
+        // Built-in categories only: the user can switch to one of their own on the confirm card.
         enum: Object.values(ExpenseCategory),
         description: 'The expense category that fits best.',
       },
@@ -309,7 +311,8 @@ export class ChatbotService {
       const expense = await this.expensesService.createForUser(user, {
         amount: changes.amount ?? draft.amount,
         currency: changes.currency ?? draft.currency,
-        category: (changes.category ?? draft.category) as ExpenseCategory,
+        // A draft scanned before the category rename may still carry an old name ("Food").
+        category: changes.category ?? migrateCategoryName(draft.category),
         date: changes.date ?? new Date(`${draft.date}T12:00:00`),
         note: changes.note !== undefined ? changes.note : draft.note,
         isRecurring: false,
@@ -364,9 +367,7 @@ export class ChatbotService {
     }
 
     const currency = /^[A-Za-z]{3}$/.test(input.currency ?? '') ? input.currency!.toUpperCase() : defaultCurrency;
-    const category = Object.values(ExpenseCategory).includes(input.category as ExpenseCategory)
-      ? input.category
-      : ExpenseCategory.OTHER;
+    const category = (typeof input.category === 'string' && findBuiltInCategory(input.category)) || ExpenseCategory.OTHER;
     const date =
       input.date && /^\d{4}-\d{2}-\d{2}$/.test(input.date) && !Number.isNaN(new Date(input.date).getTime())
         ? input.date

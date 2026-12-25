@@ -272,7 +272,7 @@ describe('ChatbotService', () => {
               is_receipt: true,
               amount: 4500,
               currency: 'xaf',
-              category: 'Food',
+              category: 'Food & Drinks',
               date: '2026-12-07',
               merchant: 'Super U Bastos',
             },
@@ -287,7 +287,7 @@ describe('ChatbotService', () => {
       expect(result.message.receipt).toEqual({
         amount: '4500.00',
         currency: 'XAF',
-        category: 'Food',
+        category: 'Food & Drinks',
         date: '2026-12-07',
         note: 'Super U Bastos',
       });
@@ -299,6 +299,20 @@ describe('ChatbotService', () => {
         expect.objectContaining({ type: 'image', source: expect.objectContaining({ media_type: 'image/jpeg' }) }),
       );
       expect(args.tool_choice).toEqual({ type: 'auto' });
+      // The model picks from the built-in categories only.
+      expect(args.tools[0].input_schema.properties.category.enum).toEqual([
+        'Food & Drinks',
+        'Shopping',
+        'Housing',
+        'Vehicle',
+        'Transportation',
+        'Life & Entertainment',
+        'Communication',
+        'Investments',
+        'Financial expenses',
+        'Health',
+        'Other',
+      ]);
       expect(args).not.toHaveProperty('temperature');
     });
 
@@ -345,7 +359,7 @@ describe('ChatbotService', () => {
       expect(result.message.receipt).toBeNull();
     });
 
-    it('saves a confirmed receipt as an expense, applying the user changes, and links it', async () => {
+    it('saves a confirmed receipt as an expense, applying the user changes (and the new name for an old draft), and links it', async () => {
       messagesRepository.findOne.mockResolvedValue({
         id: 'msg-id',
         sessionId: 'session-id',
@@ -362,7 +376,7 @@ describe('ChatbotService', () => {
         expect.objectContaining({
           amount: '5000.00',
           currency: 'XAF',
-          category: 'Food',
+          category: 'Food & Drinks', // the draft was scanned when the category was still called "Food"
           note: 'Super U',
           isRecurring: false,
         }),

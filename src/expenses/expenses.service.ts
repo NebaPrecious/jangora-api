@@ -5,12 +5,13 @@ import { Brackets, Repository } from 'typeorm';
 import { escapeLikePattern } from '../common/input-validators';
 import { DEFAULT_TIME_ZONE, getMonthRange } from '../common/time-zone';
 import { User } from '../users/entities/user.entity';
-import { Expense, ExpenseCategory, ExpenseRecurrenceType } from './entities/expense.entity';
+import { Expense, ExpenseRecurrenceType } from './entities/expense.entity';
 
 export interface ExpenseInput {
   amount?: string;
   currency?: string;
-  category?: ExpenseCategory;
+  /** Stored category name: built-in or one of the user's custom categories (resolved by the controller). */
+  category?: string;
   date?: Date;
   note?: string | null;
   isRecurring?: boolean;
@@ -19,7 +20,8 @@ export interface ExpenseInput {
 
 export interface ExpenseFilters {
   search?: string;
-  category?: ExpenseCategory;
+  /** Matched ignoring case, so expenses of a deleted custom category can still be filtered. */
+  category?: string;
   dateFrom?: Date;
   dateTo?: Date;
   minAmount?: string;
@@ -127,7 +129,7 @@ export class ExpensesService {
       .andWhere('expense.date < :to', { to: nextMonthStart })
       .groupBy('expense.category')
       .orderBy('total', 'DESC')
-      .getRawMany<{ category: ExpenseCategory; total: string }>();
+      .getRawMany<{ category: string; total: string }>();
 
     const totalSpentThisMonth = this.toMoneyNumber(current?.total);
     const previousMonthTotal = this.toMoneyNumber(previous?.total);
@@ -150,7 +152,7 @@ export class ExpensesService {
     from: Date,
     to: Date,
     currency: string,
-  ): Promise<{ total: number; byCategory: Map<ExpenseCategory, number> }> {
+  ): Promise<{ total: number; byCategory: Map<string, number> }> {
     const rows = await this.expensesRepository
       .createQueryBuilder('expense')
       .select('expense.category', 'category')
@@ -159,9 +161,9 @@ export class ExpensesService {
       .andWhere('expense.currency = :currency', { currency })
       .andWhere('expense.date >= :from AND expense.date < :to', { from, to })
       .groupBy('expense.category')
-      .getRawMany<{ category: ExpenseCategory; total: string }>();
+      .getRawMany<{ category: string; total: string }>();
 
-    const byCategory = new Map<ExpenseCategory, number>();
+    const byCategory = new Map<string, number>();
     let total = 0;
 
     for (const row of rows) {
@@ -226,7 +228,7 @@ export class ExpensesService {
     }
 
     if (filters.category) {
-      query.andWhere('expense.category = :category', { category: filters.category });
+      query.andWhere('LOWER(expense.category) = LOWER(:category)', { category: filters.category });
     }
 
     if (filters.dateFrom) {

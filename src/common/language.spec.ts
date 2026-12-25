@@ -1,3 +1,4 @@
+import { ExpenseCategory } from '../expenses/entities/expense.entity';
 import { categoryLabel, isLanguage, localeOf, resolveLanguage } from './language';
 
 describe('language', () => {
@@ -31,8 +32,29 @@ describe('language', () => {
   });
 
   it('translates expense categories, keeping English and unknown ones as they are', () => {
-    expect(categoryLabel('fr', 'Food')).toBe('Alimentation');
+    expect(categoryLabel('fr', 'Food & Drinks')).toBe('Alimentation et boissons');
+    expect(categoryLabel('fr', 'Financial expenses')).toBe('Frais financiers');
+    expect(categoryLabel('fr', 'Food')).toBe('Alimentation'); // old name
+    expect(categoryLabel('fr', 'School fees')).toBe('School fees'); // custom categories pass through
     expect(categoryLabel('fr', 'Mystery')).toBe('Mystery');
     expect(categoryLabel('en', 'Food')).toBe('Food');
+  });
+});
+
+describe('categoryLabel for the built-in categories', () => {
+  it('has French for every one', () => {
+    expect(Object.values(ExpenseCategory).map((name) => categoryLabel('fr', name))).toEqual([
+      'Alimentation et boissons',
+      'Achats',
+      'Logement',
+      'Véhicule',
+      'Transport',
+      'Vie et loisirs',
+      'Communication',
+      'Investissements',
+      'Frais financiers',
+      'Santé',
+      'Autre',
+    ]);
   });
 });

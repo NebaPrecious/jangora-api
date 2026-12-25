@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { BalanceModule } from '../balance/balance.module';
 import { BudgetModule } from '../budget/budget.module';
+import { CategoriesModule } from '../categories/categories.module';
 import { ExpensesModule } from '../expenses/expenses.module';
 import { FirebaseAdminModule } from '../firebase-admin/firebase-admin.module';
 import { SavingsModule } from '../savings/savings.module';
@@ -28,6 +29,7 @@ import { InsightsController } from './insights.controller';
     SavingsModule,
     BudgetModule,
     BalanceModule,
+    CategoriesModule,
   ],
   controllers: [ChatbotController, InsightsController],
   providers: [ChatbotService, DailyTipService, FinancialContextService, anthropicClientProvider],

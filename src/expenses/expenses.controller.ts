@@ -15,6 +15,8 @@ import {
 import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 
+import { CategoriesService, CategoryResolver, parseCategoryText } from '../categories/categories.service';
+import { categoryKey, findBuiltInCategory } from '../categories/category-names';
 import { NotifyAfter } from '../common/notify-after.decorator';
 import { UserTimeZone } from '../common/time-zone';
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
@@ -24,14 +26,13 @@ import type { CreateExpenseDto } from './dto/create-expense.dto';
 import type { ExpenseQueryDto, ExpenseView } from './dto/expense-query.dto';
 import type { UpdateExpenseDto } from './dto/update-expense.dto';
 import { ExpenseInput, ExpensesService } from './expenses.service';
-import { ExpenseCategory, ExpenseRecurrenceType } from './entities/expense.entity';
+import { ExpenseRecurrenceType } from './entities/expense.entity';
 
 interface AuthenticatedRequest extends Request {
   user: DecodedIdToken;
 }
 
 const ALLOWED_EXPENSE_KEYS = ['amount', 'currency', 'category', 'date', 'note', 'isRecurring', 'recurrenceType'];
-const EXPENSE_CATEGORIES = Object.values(ExpenseCategory);
 const RECURRENCE_TYPES = Object.values(ExpenseRecurrenceType);
 const EXPENSE_VIEWS: ExpenseView[] = ['daily', 'weekly', 'monthly'];
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -42,13 +43,14 @@ export class ExpensesController {
   constructor(
     private readonly expensesService: ExpensesService,
     private readonly usersService: UsersService,
+    private readonly categoriesService: CategoriesService,
   ) {}
 
   @NotifyAfter('budget')
   @Post()
   async createExpense(@Req() request: AuthenticatedRequest, @Body() body: CreateExpenseDto) {
     const user = await this.getAuthenticatedUser(request);
-    const input = this.validateCreateBody(body);
+    const input = this.validateCreateBody(body, await this.categoriesService.resolverForUser(user));
     return this.expensesService.createForUser(user, input);
   }
 
@@ -84,8 +86,20 @@ export class ExpensesController {
     @Body() body: UpdateExpenseDto,
   ) {
     const user = await this.getAuthenticatedUser(request);
-    const input = this.validateUpdateBody(body);
-    return this.expensesService.updateForUser(user, this.validateId(id), input);
+    const expenseId = this.validateId(id);
+    const resolveCategory = await this.categoriesService.resolverForUser(user);
+    const input = this.validateUpdateBody(body, resolveCategory);
+
+    if (body?.category !== undefined && input.category === undefined) {
+      // Not a current category: allowed only when it is the one the expense already has (e.g. a
+      // custom category that was deleted since), so the edit form can send it back unchanged.
+      const expense = await this.expensesService.findOneForUser(user, expenseId);
+      if (categoryKey(expense.category) !== categoryKey(parseCategoryText(body.category))) {
+        throw new BadRequestException('Please choose a valid expense category.');
+      }
+    }
+
+    return this.expensesService.updateForUser(user, expenseId, input);
   }
 
   @Delete(':id')
@@ -105,12 +119,12 @@ export class ExpensesController {
     return user;
   }
 
-  private validateCreateBody(body: CreateExpenseDto): Required<ExpenseInput> {
+  private validateCreateBody(body: CreateExpenseDto, resolveCategory: CategoryResolver): Required<ExpenseInput> {
     this.rejectUnsupportedBodyKeys(body);
 
     const amount = this.validateAmount(body.amount);
     const currency = this.validateCurrency(body.currency);
-    const category = this.validateCategory(body.category);
+    const category = resolveCategory(body.category);
     const date = this.validateDate(body.date);
     const note = this.validateNote(body.note);
     const isRecurring = this.validateBoolean(body.isRecurring, 'Recurring expense must be true or false.');
@@ -119,7 +133,8 @@ export class ExpensesController {
     return { amount, currency, category, date, note, isRecurring, recurrenceType };
   }
 
-  private validateUpdateBody(body: UpdateExpenseDto): ExpenseInput {
+  /** `resolveCategory` may return undefined for a category that is not current (checked by the caller). */
+  private validateUpdateBody(body: UpdateExpenseDto, resolveCategory: CategoryResolver): ExpenseInput {
     this.rejectUnsupportedBodyKeys(body);
 
     if (!body || Object.keys(body).length === 0) {
@@ -130,7 +145,7 @@ export class ExpensesController {
 
     if (body.amount !== undefined) input.amount = this.validateAmount(body.amount);
     if (body.currency !== undefined) input.currency = this.validateCurrency(body.currency);
-    if (body.category !== undefined) input.category = this.validateCategory(body.category);
+    if (body.category !== undefined) input.category = this.tryResolveCategory(resolveCategory, body.category);
     if (body.date !== undefined) input.date = this.validateDate(body.date);
     if (body.note !== undefined) input.note = this.validateNote(body.note);
     if (body.isRecurring !== undefined) {
@@ -147,7 +162,7 @@ export class ExpensesController {
   private validateQuery(query: ExpenseQueryDto) {
     const page = this.validatePositiveInteger(query.page, 1, 1, 100000);
     const limit = this.validatePositiveInteger(query.limit, 20, 1, 50);
-    const category = query.category === undefined ? undefined : this.validateCategory(query.category);
+    const category = query.category === undefined || query.category === '' ? undefined : this.validateCategoryFilter(query.category);
     const view = query.view === undefined || query.view === '' ? undefined : String(query.view);
 
     if (view !== undefined && !EXPENSE_VIEWS.includes(view as ExpenseView)) {
@@ -201,12 +216,25 @@ export class ExpensesController {
     return value.trim().toUpperCase();
   }
 
-  private validateCategory(value: unknown): ExpenseCategory {
-    if (!EXPENSE_CATEGORIES.includes(value as ExpenseCategory)) {
-      throw new BadRequestException('Please choose a valid expense category.');
-    }
+  /** The resolved name, or undefined when the text is a well-formed name that is not a current category. */
+  private tryResolveCategory(resolveCategory: CategoryResolver, value: unknown): string | undefined {
+    parseCategoryText(value);
 
-    return value as ExpenseCategory;
+    try {
+      return resolveCategory(value);
+    } catch (error) {
+      if (error instanceof BadRequestException) return undefined;
+      throw error;
+    }
+  }
+
+  /**
+   * Any category name is accepted as a filter (matched ignoring case), so expenses of a deleted custom
+   * category can still be listed. Old built-in names are read as the new ones.
+   */
+  private validateCategoryFilter(value: unknown): string {
+    const name = parseCategoryText(value);
+    return findBuiltInCategory(name) ?? name;
   }
 
   private validateDate(value: unknown): Date {

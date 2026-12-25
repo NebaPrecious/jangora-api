@@ -42,7 +42,7 @@ describe('ExpensesService', () => {
       service.createForUser(user, {
         amount: '100.00',
         currency: 'XAF',
-        category: ExpenseCategory.FOOD,
+        category: ExpenseCategory.FOOD_AND_DRINKS,
         date: new Date('2026-07-21T00:00:00.000Z'),
         note: null,
         isRecurring: false,
@@ -60,7 +60,7 @@ describe('ExpensesService', () => {
 
     await expect(
       service.findForUser(user, {
-        category: ExpenseCategory.FOOD,
+        category: ExpenseCategory.FOOD_AND_DRINKS,
         dateFrom: new Date('2026-07-01T00:00:00.000Z'),
         dateTo: new Date('2026-07-31T23:59:59.000Z'),
         page: 1,
@@ -72,7 +72,7 @@ describe('ExpensesService', () => {
     });
 
     expect(qb.where).toHaveBeenCalledWith('expense.userId = :userId', { userId: user.id });
-    expect(qb.andWhere).toHaveBeenCalledWith('expense.category = :category', { category: ExpenseCategory.FOOD });
+    expect(qb.andWhere).toHaveBeenCalledWith('LOWER(expense.category) = LOWER(:category)', { category: ExpenseCategory.FOOD_AND_DRINKS });
     expect(qb.andWhere).toHaveBeenCalledWith('expense.date >= :dateFrom', expect.any(Object));
     expect(qb.andWhere).toHaveBeenCalledWith('expense.date <= :dateTo', expect.any(Object));
   });
@@ -95,7 +95,7 @@ describe('ExpensesService', () => {
     const previousQb = createQueryBuilderMock();
     previousQb.getRawOne.mockResolvedValue({ total: '500.00' });
     const categoryQb = createQueryBuilderMock();
-    categoryQb.getRawMany.mockResolvedValue([{ category: ExpenseCategory.FOOD, total: '1250.50' }]);
+    categoryQb.getRawMany.mockResolvedValue([{ category: ExpenseCategory.FOOD_AND_DRINKS, total: '1250.50' }]);
     repository.createQueryBuilder
       .mockReturnValueOnce(currentQb)
       .mockReturnValueOnce(previousQb)
@@ -104,7 +104,7 @@ describe('ExpensesService', () => {
     await expect(service.getSummaryForUser(user, new Date('2026-07-21T12:00:00.000Z'))).resolves.toEqual({
       totalSpentThisMonth: 1250.5,
       transactionCountThisMonth: 2,
-      spendingByCategory: [{ category: ExpenseCategory.FOOD, total: 1250.5 }],
+      spendingByCategory: [{ category: ExpenseCategory.FOOD_AND_DRINKS, total: 1250.5 }],
       previousMonthTotal: 500,
       monthOverMonthChange: 750.5,
     });

@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 
+import { CategoriesService } from '../categories/categories.service';
 import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
 import { UsersService } from '../users/users.service';
 import { ExpenseCategory } from './entities/expense.entity';
@@ -26,16 +27,22 @@ describe('ExpensesController', () => {
     updateForUser: jest.fn(),
     deleteForUser: jest.fn(),
   };
+  const categoriesRepository = { find: jest.fn() };
+  const request = { user: { uid: 'firebase-uid' } } as any;
+  const id = '11111111-1111-4111-8111-111111111111';
 
   beforeEach(async () => {
     jest.resetAllMocks();
     usersService.findByFirebaseUid.mockResolvedValue(user);
+    categoriesRepository.find.mockResolvedValue([{ id: 'cat-1', userId: user.id, name: 'School fees', nameKey: 'school fees', color: '#2A9D8F' }]);
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ExpensesController],
       providers: [
         { provide: UsersService, useValue: usersService },
         { provide: ExpensesService, useValue: expensesService },
+        // The real resolver over a mocked table: the user has one custom category, "School fees".
+        { provide: CategoriesService, useValue: new CategoriesService(categoriesRepository as any) },
         { provide: FirebaseAdminService, useValue: { verifyIdToken: jest.fn() } },
       ],
     }).compile();
@@ -51,7 +58,7 @@ describe('ExpensesController', () => {
       controller.createExpense({ user: { uid: 'firebase-uid' } } as any, {
         amount: '1250',
         currency: 'xaf',
-        category: ExpenseCategory.FOOD,
+        category: ExpenseCategory.FOOD_AND_DRINKS,
         date: '2026-07-21T08:00:00.000Z',
         note: 'Lunch',
         isRecurring: false,
@@ -63,7 +70,7 @@ describe('ExpensesController', () => {
     expect(expensesService.createForUser).toHaveBeenCalledWith(user, {
       amount: '1250.00',
       currency: 'XAF',
-      category: ExpenseCategory.FOOD,
+      category: ExpenseCategory.FOOD_AND_DRINKS,
       date: new Date('2026-07-21T08:00:00.000Z'),
       note: 'Lunch',
       isRecurring: false,
@@ -77,7 +84,7 @@ describe('ExpensesController', () => {
 
     await expect(
       controller.getExpenses({ user: { uid: 'firebase-uid' } } as any, {
-        category: ExpenseCategory.TRANSPORT,
+        category: ExpenseCategory.TRANSPORTATION,
         dateFrom: '2026-07-01',
         dateTo: '2026-07-31',
         page: '1',
@@ -86,7 +93,7 @@ describe('ExpensesController', () => {
     ).resolves.toEqual(result);
 
     expect(expensesService.findForUser).toHaveBeenCalledWith(user, expect.objectContaining({
-      category: ExpenseCategory.TRANSPORT,
+      category: ExpenseCategory.TRANSPORTATION,
       page: 1,
       limit: 20,
     }));
@@ -143,7 +150,7 @@ describe('ExpensesController', () => {
     const base = {
       amount: '10',
       currency: 'XAF',
-      category: ExpenseCategory.FOOD,
+      category: ExpenseCategory.FOOD_AND_DRINKS,
       date: '2026-07-21',
       isRecurring: false,
     };
@@ -167,6 +174,68 @@ describe('ExpensesController', () => {
     await expect(
       controller.createExpense({ user: { uid: 'firebase-uid' } } as any, { ...base, userId: 'bad' } as any),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  describe('categories', () => {
+    const base = { amount: '10', currency: 'XAF', date: '2026-07-21', isRecurring: false };
+
+    it.each([
+      ['food & drinks', 'Food & Drinks'],
+      ['  Life   &  entertainment ', 'Life & Entertainment'],
+      ['Food', 'Food & Drinks'], // old name from an older client
+      ['Bills', 'Housing'],
+      ['school FEES', 'School fees'], // the user's custom category, stored as they named it
+    ])('stores %p as %p', async (category, stored) => {
+      expensesService.createForUser.mockResolvedValue({ id: 'expense-id' });
+
+      await controller.createExpense(request, { ...base, category });
+
+      expect(expensesService.createForUser).toHaveBeenCalledWith(user, expect.objectContaining({ category: stored }));
+      expect(categoriesRepository.find).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: user.id } }));
+    });
+
+    it.each([['Church'], [''], [42], [null], ['x'.repeat(41)]])('rejects %p', async (category) => {
+      await expect(controller.createExpense(request, { ...base, category })).rejects.toBeInstanceOf(BadRequestException);
+      expect(expensesService.createForUser).not.toHaveBeenCalled();
+    });
+
+    it('accepts a custom category on update', async () => {
+      expensesService.updateForUser.mockResolvedValue({ id });
+
+      await controller.updateExpense(request, id, { category: 'school fees' });
+
+      expect(expensesService.updateForUser).toHaveBeenCalledWith(user, id, { category: 'School fees' });
+    });
+
+    it("lets the edit form send back an expense's deleted custom category unchanged", async () => {
+      expensesService.findOneForUser.mockResolvedValue({ id, category: 'Church' });
+      expensesService.updateForUser.mockResolvedValue({ id });
+
+      await controller.updateExpense(request, id, { category: 'Church', note: 'Sunday' });
+
+      expect(expensesService.updateForUser).toHaveBeenCalledWith(user, id, { note: 'Sunday' });
+    });
+
+    it('rejects switching an expense to a category the user does not have', async () => {
+      expensesService.findOneForUser.mockResolvedValue({ id, category: 'Church' });
+
+      await expect(controller.updateExpense(request, id, { category: 'Gym' })).rejects.toBeInstanceOf(BadRequestException);
+      expect(expensesService.updateForUser).not.toHaveBeenCalled();
+    });
+
+    it('filters by any category name, mapping old and differently-cased built-in names', async () => {
+      expensesService.findForUser.mockResolvedValue({ data: [], meta: {} });
+
+      await controller.getExpenses(request, { category: 'transport' });
+      await controller.getExpenses(request, { category: 'Church' });
+      await controller.getExpenses(request, { category: '' });
+
+      expect(expensesService.findForUser.mock.calls.map(([, filters]) => filters.category)).toEqual([
+        'Transportation',
+        'Church',
+        undefined,
+      ]);
+    });
   });
 
   it('does not create records for repeated read requests', async () => {

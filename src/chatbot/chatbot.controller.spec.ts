@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 
+import { CategoriesService } from '../categories/categories.service';
 import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
 import { UserPreferencesService } from '../user-preferences/user-preferences.service';
 import { UsersService } from '../users/users.service';
@@ -29,10 +30,12 @@ describe('ChatbotController', () => {
   const userPreferencesService = { getForUser: jest.fn() };
   const request = { user: { uid: 'firebase-uid' } } as any;
   const id = '11111111-1111-4111-8111-111111111111';
+  const categoriesRepository = { find: jest.fn() };
 
   beforeEach(async () => {
     jest.resetAllMocks();
     usersService.findByFirebaseUid.mockResolvedValue(user);
+    categoriesRepository.find.mockResolvedValue([{ id: 'cat-1', userId: user.id, name: 'Church', nameKey: 'church', color: '#2A9D8F' }]);
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ChatbotController],
@@ -40,6 +43,7 @@ describe('ChatbotController', () => {
         { provide: UsersService, useValue: usersService },
         { provide: ChatbotService, useValue: chatbotService },
         { provide: UserPreferencesService, useValue: userPreferencesService },
+        { provide: CategoriesService, useValue: new CategoriesService(categoriesRepository as any) },
         { provide: FirebaseAdminService, useValue: { verifyIdToken: jest.fn() } },
       ],
     }).compile();
@@ -146,13 +150,22 @@ describe('ChatbotController', () => {
     it('saves a receipt with cleaned-up changes', async () => {
       chatbotService.saveReceiptForUser.mockResolvedValue({ ok: true });
 
-      await controller.saveReceipt(request, id, id, { amount: 2500, currency: 'xaf', category: 'Transport' });
+      await controller.saveReceipt(request, id, id, { amount: 2500, currency: 'xaf', category: 'transportation' });
 
       expect(chatbotService.saveReceiptForUser).toHaveBeenCalledWith(user, id, id, {
         amount: '2500.00',
         currency: 'XAF',
-        category: 'Transport',
+        category: 'Transportation',
       });
+    });
+
+    it("lets the user move a receipt to one of their own categories, but not to an unknown one", async () => {
+      chatbotService.saveReceiptForUser.mockResolvedValue({ ok: true });
+
+      await controller.saveReceipt(request, id, id, { category: 'CHURCH' });
+      expect(chatbotService.saveReceiptForUser).toHaveBeenCalledWith(user, id, id, { category: 'Church' });
+
+      await expect(controller.saveReceipt(request, id, id, { category: 'Gym' })).rejects.toBeInstanceOf(BadRequestException);
     });
   });
 });

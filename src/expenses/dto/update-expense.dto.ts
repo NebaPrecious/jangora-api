@@ -1,9 +1,9 @@
-import { ExpenseCategory, ExpenseRecurrenceType } from '../entities/expense.entity';
+import { ExpenseRecurrenceType } from '../entities/expense.entity';
 
 export interface UpdateExpenseDto {
   amount?: unknown;
   currency?: unknown;
-  category?: ExpenseCategory;
+  category?: unknown;
   date?: unknown;
   note?: unknown;
   isRecurring?: unknown;
