@@ -8,20 +8,30 @@ import { DailySavings } from '../../savings/entities/daily-savings.entity';
 import { Expense } from '../../expenses/entities/expense.entity';
 import { UserPreferencesService } from '../../user-preferences/user-preferences.service';
 import { User } from '../../users/entities/user.entity';
-import { NotificationType } from '../notification-types';
+import {
+  DEFAULT_NOTIFICATION_SCHEDULE,
+  isWithinQuietHours,
+  minutesOfDay,
+  NotificationSchedule,
+  NotificationType,
+} from '../notification-types';
 import { NotificationsService } from '../notifications.service';
 import { monthName } from './format';
 import { monthlyReportText, savingsNudgeText, spendingReminderText, weeklyDigestText } from './notification-messages';
 import { PeriodSummaryService } from './period-summary.service';
 
-/** Local hours (24h clock) at which the scheduled notifications go out. */
+/**
+ * Local times (24h clock) of the reports. The daily reminders use the times the user chose in their
+ * notification settings (20:00 and 19:00 by default).
+ */
 export const SCHEDULE = {
-  spendingReminderHour: 20,
-  savingsNudgeHour: 19,
-  weeklyDigestHour: 18,
+  weeklyDigestTime: '18:00',
   weeklyDigestWeekday: 6, // Saturday
-  monthlyReportHour: 9,
+  monthlyReportTime: '09:00',
 } as const;
+
+/** A notification can go out during this many minutes from its time (the job runs every 15 minutes). */
+export const SEND_WINDOW_MINUTES = 60;
 
 /** The month a report sent on the 1st of `clock`'s month is about: the one before. */
 function reportMonthOf(clock: { year: number; month: number }): { year: number; month: number } {
@@ -37,9 +47,10 @@ const USERS_PER_BATCH = 500;
 const MAX_REMEMBERED = 50_000;
 
 /**
- * Sends the notifications that depend on the time of day: daily reminders, the weekly digest and the
- * monthly report. It runs every 15 minutes; a notification goes out the first time it runs during the
- * right local hour, and the dedupe key stops it repeating.
+ * Sends the notifications that depend on the time of day: daily reminders (at the user's chosen times),
+ * the weekly digest and the monthly report. It runs every 15 minutes; a notification goes out the first
+ * time it runs within an hour after its local time, and the dedupe key stops it repeating. Nothing is
+ * sent during the user's quiet hours: a time inside them moves to when they end, as the app does.
  */
 @Injectable()
 export class NotificationSchedulerService {
@@ -78,9 +89,11 @@ export class NotificationSchedulerService {
         take: USERS_PER_BATCH,
       });
 
+      const schedules = await this.loadSchedules(users);
+
       for (const user of users) {
         try {
-          await this.processUser(user, now);
+          await this.processUser(user, now, schedules.get(user.id) ?? DEFAULT_NOTIFICATION_SCHEDULE);
         } catch (error) {
           this.logger.warn(`Scheduled notifications failed for one user: ${(error as Error).message}`);
         }
@@ -92,13 +105,33 @@ export class NotificationSchedulerService {
     }
   }
 
-  private async processUser(user: User, now: Date): Promise<void> {
+  private async loadSchedules(users: User[]): Promise<Map<string, NotificationSchedule>> {
+    try {
+      return await this.userPreferencesService.getNotificationSchedulesForUsers(users.map((user) => user.id));
+    } catch (error) {
+      this.logger.warn(`Could not read notification times, using the defaults: ${(error as Error).message}`);
+      return new Map();
+    }
+  }
+
+  private async processUser(user: User, now: Date, schedule: NotificationSchedule): Promise<void> {
     const timeZone = isValidTimeZone(user.lastTimeZone) ? user.lastTimeZone : 'UTC';
     const clock = getLocalClock(now, timeZone);
+    const minutes = clock.hour * 60 + clock.minute;
+
+    // Nothing goes out during quiet hours; anything due then is sent when they end.
+    if (isWithinQuietHours(minutes, schedule)) {
+      return;
+    }
+
+    const isDue = (time: string) => {
+      const at = minutesOfDay(isWithinQuietHours(minutesOfDay(time), schedule) ? schedule.quietHoursEnd : time);
+      return minutes >= at && minutes < at + SEND_WINDOW_MINUTES;
+    };
 
     const due: Array<{ type: NotificationType; key: string; run: () => Promise<void> }> = [];
 
-    if (clock.hour === SCHEDULE.spendingReminderHour) {
+    if (isDue(schedule.dailySpendingTime)) {
       due.push({
         type: NotificationType.DAILY_SPENDING_REMINDER,
         key: `daily-spending:${clock.date}`,
@@ -106,7 +139,7 @@ export class NotificationSchedulerService {
       });
     }
 
-    if (clock.hour === SCHEDULE.savingsNudgeHour) {
+    if (isDue(schedule.dailySavingsTime)) {
       due.push({
         type: NotificationType.DAILY_SAVINGS_NUDGE,
         key: `daily-savings:${clock.date}`,
@@ -114,7 +147,7 @@ export class NotificationSchedulerService {
       });
     }
 
-    if (clock.weekday === SCHEDULE.weeklyDigestWeekday && clock.hour === SCHEDULE.weeklyDigestHour) {
+    if (clock.weekday === SCHEDULE.weeklyDigestWeekday && isDue(SCHEDULE.weeklyDigestTime)) {
       due.push({
         type: NotificationType.WEEKLY_DIGEST,
         key: `weekly:${clock.date}`,
@@ -122,7 +155,7 @@ export class NotificationSchedulerService {
       });
     }
 
-    if (clock.day === 1 && clock.hour === SCHEDULE.monthlyReportHour) {
+    if (clock.day === 1 && isDue(SCHEDULE.monthlyReportTime)) {
       due.push({
         type: NotificationType.MONTHLY_REPORT,
         key: `monthly:${reportMonthKey(clock)}`,

@@ -45,6 +45,22 @@ export class DailySavingsPlan {
   @Column({ type: 'date', nullable: true })
   lastSavedDate!: string | null;
 
+  /** Savings streak rhythm ('daily' | 'weekly' | 'monthly'); null until the user saves a streak plan (weekly). */
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  streakFrequency!: string | null;
+
+  /** Optional amount the user aims to save each streak period. */
+  @Column({ type: 'numeric', precision: 14, scale: 2, default: '0.00' })
+  streakTargetAmount!: string;
+
+  /** Local date the current rhythm was chosen when the user switched rhythm; the streak restarts there. */
+  @Column({ type: 'date', nullable: true })
+  streakStartedOn!: string | null;
+
+  /** When each streak badge was first earned, by badge id (ISO times). Kept when the rhythm changes. */
+  @Column({ type: 'jsonb', nullable: true })
+  streakBadges!: Record<string, string> | null;
+
   @CreateDateColumn()
   createdAt!: Date;
 

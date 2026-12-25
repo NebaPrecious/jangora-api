@@ -10,12 +10,14 @@ describe('UserPreferencesService', () => {
     findOne: jest.fn(),
     create: jest.fn(),
     save: jest.fn(),
+    find: jest.fn(),
   };
 
   beforeEach(async () => {
     preferencesRepository.findOne.mockReset();
     preferencesRepository.create.mockReset();
     preferencesRepository.save.mockReset();
+    preferencesRepository.find.mockReset();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -112,5 +114,64 @@ describe('UserPreferencesService', () => {
     await expect(service.getNotificationSettingsForUser(user)).resolves.toEqual(
       expect.objectContaining({ weekly_digest: false, goal_achieved: true }),
     );
+  });
+
+  describe('notification settings screen', () => {
+    it('saves switches (keeping the older columns in step), reminder times and quiet hours', async () => {
+      preferencesRepository.findOne.mockResolvedValue(null);
+      preferencesRepository.create.mockImplementation((value) => ({ ...value }));
+      preferencesRepository.save.mockImplementation(async (value) => value);
+
+      const result = await service.updateNotificationPreferencesForUser(user, {
+        switches: { daily_spending_reminder: false, budget_warning: false, budget_exceeded: false },
+        schedule: { dailySavingsTime: '06:45', quietHoursEnabled: false, quietHoursStart: '23:00' },
+      });
+
+      expect(preferencesRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          user,
+          dailyExpenseReminder: false,
+          budgetAlertsEnabled: false,
+          dailySavingsTime: '06:45',
+          quietHoursEnabled: false,
+          quietHoursStart: '23:00',
+          notificationSettings: expect.objectContaining({ daily_spending_reminder: false, goal_achieved: true }),
+        }),
+      );
+      expect(result.settings).toEqual(expect.objectContaining({ daily_spending_reminder: false, weekly_digest: true }));
+      expect(result.schedule).toEqual({
+        dailySpendingTime: '20:00',
+        dailySavingsTime: '06:45',
+        quietHoursEnabled: false,
+        quietHoursStart: '23:00',
+        quietHoursEnd: '07:00',
+      });
+    });
+
+    it('returns the defaults when nothing was saved', async () => {
+      preferencesRepository.findOne.mockResolvedValue(null);
+
+      await expect(service.getNotificationScheduleForUser(user)).resolves.toEqual({
+        dailySpendingTime: '20:00',
+        dailySavingsTime: '19:00',
+        quietHoursEnabled: true,
+        quietHoursStart: '22:00',
+        quietHoursEnd: '07:00',
+      });
+    });
+
+    it('reads the schedules of a batch of users in one query', async () => {
+      preferencesRepository.find.mockResolvedValue([
+        { user: { id: 'a' }, dailySpendingTime: '21:00', dailySavingsTime: '19:00', quietHoursEnabled: true, quietHoursStart: null, quietHoursEnd: null },
+      ]);
+
+      const schedules = await service.getNotificationSchedulesForUsers(['a', 'b']);
+
+      expect(preferencesRepository.find).toHaveBeenCalledTimes(1);
+      expect(schedules.get('a')).toEqual(expect.objectContaining({ dailySpendingTime: '21:00', quietHoursStart: '22:00' }));
+      expect(schedules.has('b')).toBe(false);
+      await expect(service.getNotificationSchedulesForUsers([])).resolves.toEqual(new Map());
+      expect(preferencesRepository.find).toHaveBeenCalledTimes(1);
+    });
   });
 });

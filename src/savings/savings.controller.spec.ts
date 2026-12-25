@@ -5,6 +5,7 @@ import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
 import { UsersService } from '../users/users.service';
 import { SavingsController } from './savings.controller';
 import { SavingsService } from './savings.service';
+import { StreakService } from './streak.service';
 
 jest.mock('firebase-admin/auth', () => ({
   getAuth: jest.fn(),
@@ -29,6 +30,7 @@ describe('SavingsController', () => {
     getDailySavingsForUser: jest.fn(),
     getSummaryForUser: jest.fn(),
   };
+  const streakService = { getSummaryForUser: jest.fn(), savePlanForUser: jest.fn() };
   const request = { user: { uid: 'firebase-uid' } } as any;
   const id = '11111111-1111-4111-8111-111111111111';
 
@@ -41,6 +43,7 @@ describe('SavingsController', () => {
       providers: [
         { provide: UsersService, useValue: usersService },
         { provide: SavingsService, useValue: savingsService },
+        { provide: StreakService, useValue: streakService },
         { provide: FirebaseAdminService, useValue: { verifyIdToken: jest.fn() } },
       ],
     }).compile();
@@ -181,5 +184,46 @@ describe('SavingsController', () => {
 
     expect(savingsService.createGoalForUser).not.toHaveBeenCalled();
     expect(savingsService.createDailySavingsForUser).not.toHaveBeenCalled();
+  });
+
+  describe('savings streak', () => {
+    it('returns the streak in the time zone the app sent', async () => {
+      streakService.getSummaryForUser.mockResolvedValue({ currentStreak: 2 });
+
+      await expect(controller.getStreak(request, 'Africa/Douala')).resolves.toEqual({ currentStreak: 2 });
+      expect(streakService.getSummaryForUser).toHaveBeenCalledWith(user, expect.any(Date), 'Africa/Douala');
+    });
+
+    it('saves a plan with a normalized target, defaulting to no target', async () => {
+      streakService.savePlanForUser.mockResolvedValue({ frequency: 'daily' });
+
+      await controller.saveStreakPlan(request, { frequency: 'daily', targetAmount: 500 }, 'UTC');
+      await controller.saveStreakPlan(request, { frequency: 'monthly', targetAmount: '1250.5' }, 'UTC');
+      await controller.saveStreakPlan(request, { frequency: 'weekly' }, 'UTC');
+
+      expect(streakService.savePlanForUser.mock.calls.map(([, input]) => input)).toEqual([
+        { frequency: 'daily', targetAmount: '500.00' },
+        { frequency: 'monthly', targetAmount: '1250.50' },
+        { frequency: 'weekly', targetAmount: '0.00' },
+      ]);
+      expect(streakService.savePlanForUser).toHaveBeenCalledWith(user, expect.anything(), expect.any(Date), 'UTC');
+    });
+
+    it('rejects a bad rhythm, a negative or malformed target and unknown fields', async () => {
+      await expect(controller.saveStreakPlan(request, { frequency: 'yearly', targetAmount: 0 }, 'UTC')).rejects.toThrow(
+        'Please choose daily, weekly or monthly.',
+      );
+      await expect(controller.saveStreakPlan(request, { frequency: 'daily', targetAmount: -5 }, 'UTC')).rejects.toThrow(
+        BadRequestException,
+      );
+      await expect(controller.saveStreakPlan(request, { frequency: 'daily', targetAmount: '1.234' }, 'UTC')).rejects.toThrow(
+        BadRequestException,
+      );
+      await expect(controller.saveStreakPlan(request, { frequency: 'daily', userId: 'other' }, 'UTC')).rejects.toThrow(
+        'Unsupported savings plan field was provided.',
+      );
+      await expect(controller.saveStreakPlan(request, null, 'UTC')).rejects.toThrow(BadRequestException);
+      expect(streakService.savePlanForUser).not.toHaveBeenCalled();
+    });
   });
 });

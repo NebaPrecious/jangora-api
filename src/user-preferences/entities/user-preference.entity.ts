@@ -63,6 +63,18 @@ export class UserPreference {
   @Column({ nullable: true })
   quietHoursEnd!: string;
 
+  /** Whether quiet hours apply (the start/end above, or 22:00-07:00 when never set). */
+  @Column({ default: true })
+  quietHoursEnabled!: boolean;
+
+  /** Local time ("HH:mm") of the daily spending reminder. */
+  @Column({ type: 'varchar', length: 5, default: '20:00' })
+  dailySpendingTime!: string;
+
+  /** Local time ("HH:mm") of the daily savings nudge. */
+  @Column({ type: 'varchar', length: 5, default: '19:00' })
+  dailySavingsTime!: string;
+
   @Column({ default: false })
   darkMode!: boolean;
 

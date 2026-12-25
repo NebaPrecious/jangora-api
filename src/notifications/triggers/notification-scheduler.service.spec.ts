@@ -1,4 +1,4 @@
-import { NotificationType, resolveNotificationSettings } from '../notification-types';
+import { DEFAULT_NOTIFICATION_SCHEDULE, NotificationType, resolveNotificationSettings } from '../notification-types';
 import { NotificationSchedulerService } from './notification-scheduler.service';
 
 describe('NotificationSchedulerService', () => {
@@ -8,7 +8,12 @@ describe('NotificationSchedulerService', () => {
   const expensesRepository = { createQueryBuilder: jest.fn() };
   const savingsRepository = { exists: jest.fn() };
   const notificationsService = { notify: jest.fn() };
-  const userPreferencesService = { getNotificationSettingsForUser: jest.fn(), findByUser: jest.fn(), getLanguageForUser: jest.fn() };
+  const userPreferencesService = {
+    getNotificationSettingsForUser: jest.fn(),
+    getNotificationSchedulesForUsers: jest.fn(),
+    findByUser: jest.fn(),
+    getLanguageForUser: jest.fn(),
+  };
   const periodSummaryService = { summarise: jest.fn() };
   let service: NotificationSchedulerService;
 
@@ -24,6 +29,7 @@ describe('NotificationSchedulerService', () => {
     usersRepository.find.mockResolvedValue([douala]);
     savingsRepository.exists.mockResolvedValue(false);
     userPreferencesService.getNotificationSettingsForUser.mockResolvedValue(resolveNotificationSettings(null));
+    userPreferencesService.getNotificationSchedulesForUsers.mockResolvedValue(new Map());
     userPreferencesService.findByUser.mockResolvedValue({ preferredCurrency: 'xaf' });
     userPreferencesService.getLanguageForUser.mockResolvedValue('en');
     periodSummaryService.summarise.mockResolvedValue({ spent: 0, expenseCount: 0, income: 0, topCategory: null });
@@ -195,6 +201,83 @@ describe('NotificationSchedulerService', () => {
       await service.runDueNotifications(doualaTime('2026-12-02', 9));
 
       expect(periodSummaryService.summarise).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the user's own times and quiet hours", () => {
+    const withSchedule = (schedule: Partial<typeof DEFAULT_NOTIFICATION_SCHEDULE>) =>
+      userPreferencesService.getNotificationSchedulesForUsers.mockResolvedValue(
+        new Map([['u-douala', { ...DEFAULT_NOTIFICATION_SCHEDULE, ...schedule }]]),
+      );
+
+    it('reads the times for the whole batch of users at once', async () => {
+      await service.runDueNotifications(doualaTime('2026-12-08', 12));
+
+      expect(userPreferencesService.getNotificationSchedulesForUsers).toHaveBeenCalledWith(['u-douala']);
+    });
+
+    it('sends the spending reminder at the chosen time, within the following hour', async () => {
+      withSchedule({ dailySpendingTime: '18:30' });
+
+      await service.runDueNotifications(doualaTime('2026-12-08', 18, 15));
+      expect(sent()).toEqual([]);
+
+      await service.runDueNotifications(doualaTime('2026-12-08', 18, 30));
+      expect(sent()).toEqual([expect.objectContaining({ dedupeKey: 'daily-spending:2026-12-08' })]);
+    });
+
+    it('no longer sends at the old fixed hour once another time is chosen', async () => {
+      withSchedule({ dailySpendingTime: '07:30', dailySavingsTime: '08:00' });
+
+      await service.runDueNotifications(doualaTime('2026-12-08', 20));
+      await service.runDueNotifications(doualaTime('2026-12-08', 19));
+
+      expect(sent()).toEqual([]);
+    });
+
+    it('stops looking an hour after the chosen time', async () => {
+      withSchedule({ dailySavingsTime: '12:00' });
+
+      await service.runDueNotifications(doualaTime('2026-12-08', 13, 0));
+
+      expect(sent()).toEqual([]);
+    });
+
+    it('sends nothing during quiet hours', async () => {
+      withSchedule({ quietHoursStart: '18:00', quietHoursEnd: '23:00' });
+
+      await service.runDueNotifications(doualaTime('2026-12-08', 20));
+      await service.runDueNotifications(doualaTime('2026-12-08', 19));
+      await service.runDueNotifications(doualaTime('2026-12-05', 18)); // Saturday digest
+
+      expect(sent()).toEqual([]);
+      expect(userPreferencesService.getNotificationSettingsForUser).not.toHaveBeenCalled();
+    });
+
+    it('moves a reminder that falls in quiet hours to when they end, as the app does', async () => {
+      withSchedule({ dailySpendingTime: '23:00', quietHoursStart: '22:00', quietHoursEnd: '07:00' });
+
+      await service.runDueNotifications(doualaTime('2026-12-08', 23));
+      expect(sent()).toEqual([]);
+
+      await service.runDueNotifications(doualaTime('2026-12-08', 7, 0));
+      expect(sent()).toEqual([expect.objectContaining({ type: NotificationType.DAILY_SPENDING_REMINDER })]);
+    });
+
+    it('sends at the usual times when quiet hours are off', async () => {
+      withSchedule({ quietHoursEnabled: false, quietHoursStart: '18:00', quietHoursEnd: '23:00' });
+
+      await service.runDueNotifications(doualaTime('2026-12-08', 20));
+
+      expect(sent()).toEqual([expect.objectContaining({ type: NotificationType.DAILY_SPENDING_REMINDER })]);
+    });
+
+    it('uses the default times when the times cannot be read', async () => {
+      userPreferencesService.getNotificationSchedulesForUsers.mockRejectedValue(new Error('db down'));
+
+      await service.runDueNotifications(doualaTime('2026-12-08', 20));
+
+      expect(sent()).toEqual([expect.objectContaining({ type: NotificationType.DAILY_SPENDING_REMINDER })]);
     });
   });
 

@@ -1,9 +1,15 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Language, resolveLanguage } from '../common/language';
 import { User } from '../users/entities/user.entity';
-import { NotificationType, resolveNotificationSettings } from '../notifications/notification-types';
+import {
+  NotificationSchedule,
+  NotificationSettings,
+  NotificationType,
+  resolveNotificationSchedule,
+  resolveNotificationSettings,
+} from '../notifications/notification-types';
 import { UpdateUserPreferencesDto } from './dto/update-user-preferences.dto';
 import { UserPreference } from './entities/user-preference.entity';
 
@@ -103,13 +109,7 @@ export class UserPreferencesService implements OnModuleInit {
     }
 
     if (input.notificationSettings !== undefined) {
-      const settings = { ...resolveNotificationSettings(preferences), ...input.notificationSettings };
-      preferences.notificationSettings = settings;
-      preferences.notificationsEnabled = Object.values(settings).some(Boolean);
-      preferences.dailyExpenseReminder = settings[NotificationType.DAILY_SPENDING_REMINDER];
-      preferences.dailySavingsReminder = settings[NotificationType.DAILY_SAVINGS_NUDGE];
-      preferences.budgetAlertsEnabled =
-        settings[NotificationType.BUDGET_WARNING] || settings[NotificationType.BUDGET_EXCEEDED];
+      this.applyNotificationSwitches(preferences, input.notificationSettings);
     }
 
     if (input.onboardingCompleted !== undefined) {
@@ -127,6 +127,76 @@ export class UserPreferencesService implements OnModuleInit {
   /** The notification switches in effect for this user. */
   async getNotificationSettingsForUser(user: User) {
     return resolveNotificationSettings(await this.findByUser(user));
+  }
+
+  /** When the user's time-based notifications go out (reminder times and quiet hours). */
+  async getNotificationScheduleForUser(user: User): Promise<NotificationSchedule> {
+    return resolveNotificationSchedule(await this.findByUser(user));
+  }
+
+  /** Schedules for many users at once (the notification scheduler reads a batch of users per query). */
+  async getNotificationSchedulesForUsers(userIds: string[]): Promise<Map<string, NotificationSchedule>> {
+    const schedules = new Map<string, NotificationSchedule>();
+
+    if (!userIds.length) {
+      return schedules;
+    }
+
+    const rows = await this.preferencesRepository.find({
+      where: { user: { id: In(userIds) } },
+      relations: { user: true },
+      select: {
+        id: true,
+        user: { id: true },
+        dailySpendingTime: true,
+        dailySavingsTime: true,
+        quietHoursEnabled: true,
+        quietHoursStart: true,
+        quietHoursEnd: true,
+      },
+    });
+
+    for (const row of rows) {
+      if (row.user?.id) {
+        schedules.set(row.user.id, resolveNotificationSchedule(row));
+      }
+    }
+
+    return schedules;
+  }
+
+  /** Saves the notification settings screen: per-type switches, reminder times and quiet hours. */
+  async updateNotificationPreferencesForUser(
+    user: User,
+    input: { switches?: Partial<NotificationSettings>; schedule?: Partial<NotificationSchedule> },
+  ): Promise<{ settings: NotificationSettings; schedule: NotificationSchedule }> {
+    const preferences = (await this.findByUser(user)) ?? this.preferencesRepository.create({ user });
+
+    if (input.switches !== undefined) {
+      this.applyNotificationSwitches(preferences, input.switches);
+    }
+
+    const schedule = input.schedule ?? {};
+    if (schedule.dailySpendingTime !== undefined) preferences.dailySpendingTime = schedule.dailySpendingTime;
+    if (schedule.dailySavingsTime !== undefined) preferences.dailySavingsTime = schedule.dailySavingsTime;
+    if (schedule.quietHoursEnabled !== undefined) preferences.quietHoursEnabled = schedule.quietHoursEnabled;
+    if (schedule.quietHoursStart !== undefined) preferences.quietHoursStart = schedule.quietHoursStart;
+    if (schedule.quietHoursEnd !== undefined) preferences.quietHoursEnd = schedule.quietHoursEnd;
+
+    const saved = await this.preferencesRepository.save(preferences);
+
+    return { settings: resolveNotificationSettings(saved), schedule: resolveNotificationSchedule(saved) };
+  }
+
+  /** Stores per-type switches and keeps the older on/off columns in step with them. */
+  private applyNotificationSwitches(preferences: UserPreference, switches: Partial<NotificationSettings>): void {
+    const settings = { ...resolveNotificationSettings(preferences), ...switches };
+    preferences.notificationSettings = settings;
+    preferences.notificationsEnabled = Object.values(settings).some(Boolean);
+    preferences.dailyExpenseReminder = settings[NotificationType.DAILY_SPENDING_REMINDER];
+    preferences.dailySavingsReminder = settings[NotificationType.DAILY_SAVINGS_NUDGE];
+    preferences.budgetAlertsEnabled =
+      settings[NotificationType.BUDGET_WARNING] || settings[NotificationType.BUDGET_EXCEEDED];
   }
 
   private buildDefaultPreferences(user: User): DefaultUserPreferences {

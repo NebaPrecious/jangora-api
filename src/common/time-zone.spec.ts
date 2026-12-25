@@ -55,7 +55,7 @@ describe('getLocalClock', () => {
     // 19:30 UTC on Saturday 5 Dec 2026 is 20:30 in Douala (UTC+1).
     const clock = getLocalClock(new Date('2026-12-05T19:30:00Z'), 'Africa/Douala');
 
-    expect(clock).toEqual({ date: '2026-12-05', year: 2026, month: 12, day: 5, hour: 20, weekday: 6 });
+    expect(clock).toEqual({ date: '2026-12-05', year: 2026, month: 12, day: 5, hour: 20, minute: 30, weekday: 6 });
   });
 
   it('can be a different calendar day than UTC', () => {

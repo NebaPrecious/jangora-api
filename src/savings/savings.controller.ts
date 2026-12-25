@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -16,6 +17,8 @@ import type { DecodedIdToken } from 'firebase-admin/auth';
 
 import { NotifyAfter } from '../common/notify-after.decorator';
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
+import { rejectUnknownKeys, validateEnumValue } from '../common/input-validators';
+import { UserTimeZone } from '../common/time-zone';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import type { CreateSavingsDepositDto } from './dto/create-savings-deposit.dto';
@@ -23,6 +26,8 @@ import type { CreateSavingsGoalDto } from './dto/create-savings-goal.dto';
 import type { DailySavingsDto } from './dto/daily-savings.dto';
 import type { UpdateSavingsGoalDto } from './dto/update-savings-goal.dto';
 import { DailySavingsPlanInput, SavingsDepositInput, SavingsGoalInput, SavingsService } from './savings.service';
+import { STREAK_FREQUENCIES } from './streak';
+import { StreakPlanInput, StreakService } from './streak.service';
 
 interface AuthenticatedRequest extends Request {
   user: DecodedIdToken;
@@ -33,6 +38,7 @@ const GOAL_KEYS = ['name', 'targetAmount', 'currency', 'targetDate'];
 const UPDATE_GOAL_KEYS = [...GOAL_KEYS, 'currentAmount', 'isCompleted'];
 const DEPOSIT_KEYS = ['amount', 'currency', 'date', 'note'];
 const DAILY_KEYS = [...DEPOSIT_KEYS, 'goalId', 'isDailyModeEnabled', 'dailyTargetAmount', 'reminderTime'];
+const STREAK_PLAN_KEYS = ['frequency', 'targetAmount'];
 
 @Controller('savings')
 @UseGuards(FirebaseAuthGuard)
@@ -40,7 +46,21 @@ export class SavingsController {
   constructor(
     private readonly savingsService: SavingsService,
     private readonly usersService: UsersService,
+    private readonly streakService: StreakService,
   ) {}
+
+  /** The savings streak, freezes, history and badges, worked out in the user's time zone. */
+  @Get('streak')
+  async getStreak(@Req() request: AuthenticatedRequest, @UserTimeZone() timeZone: string) {
+    const user = await this.getAuthenticatedUser(request);
+    return this.streakService.getSummaryForUser(user, new Date(), timeZone);
+  }
+
+  @Put('streak/plan')
+  async saveStreakPlan(@Req() request: AuthenticatedRequest, @Body() body: unknown, @UserTimeZone() timeZone: string) {
+    const user = await this.getAuthenticatedUser(request);
+    return this.streakService.savePlanForUser(user, this.validateStreakPlan(body), new Date(), timeZone);
+  }
 
   @Post('goals')
   async createGoal(@Req() request: AuthenticatedRequest, @Body() body: CreateSavingsGoalDto) {
@@ -115,6 +135,25 @@ export class SavingsController {
   async getSummary(@Req() request: AuthenticatedRequest) {
     const user = await this.getAuthenticatedUser(request);
     return this.savingsService.getSummaryForUser(user);
+  }
+
+  private validateStreakPlan(body: unknown): StreakPlanInput {
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      throw new BadRequestException('Please choose how often you want to save.');
+    }
+
+    const input = body as Record<string, unknown>;
+    rejectUnknownKeys(input, STREAK_PLAN_KEYS, 'Unsupported savings plan field was provided.');
+
+    const frequency = validateEnumValue(input.frequency, STREAK_FREQUENCIES, 'Please choose daily, weekly or monthly.');
+    const target = input.targetAmount ?? 0;
+    const targetText = typeof target === 'number' ? String(target) : typeof target === 'string' ? target.trim() || '0' : '';
+
+    if (!/^\d{1,12}(\.\d{1,2})?$/.test(targetText)) {
+      throw new BadRequestException('Please enter a valid target amount (0 or more).');
+    }
+
+    return { frequency, targetAmount: Number(targetText).toFixed(2) };
   }
 
   private async getAuthenticatedUser(request: AuthenticatedRequest): Promise<User> {

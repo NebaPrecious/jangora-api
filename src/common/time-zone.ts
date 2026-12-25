@@ -86,6 +86,7 @@ export interface LocalClock {
   month: number;
   day: number;
   hour: number;
+  minute: number;
   /** 0 = Sunday ... 6 = Saturday */
   weekday: number;
 }
@@ -100,6 +101,7 @@ export function getLocalClock(now: Date, timeZone: string = DEFAULT_TIME_ZONE): 
     month: 'numeric',
     day: 'numeric',
     hour: 'numeric',
+    minute: 'numeric',
   }).formatToParts(now);
   const get = (type: string) => Number(parts.find((part) => part.type === type)?.value);
   const year = get('year');
@@ -112,6 +114,7 @@ export function getLocalClock(now: Date, timeZone: string = DEFAULT_TIME_ZONE): 
     month,
     day,
     hour: get('hour'),
+    minute: get('minute'),
     weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay(),
   };
 }

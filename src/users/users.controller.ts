@@ -1,9 +1,24 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpStatus, NotFoundException, Patch, Req, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  NotFoundException,
+  Patch,
+  Put,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { Request } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
+import { rejectUnknownKeys } from '../common/input-validators';
 import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
 import { UpdateCurrentUserDto } from './dto/update-current-user.dto';
+import { validateProfilePhoto } from './profile-photo';
 import { UsersService } from './users.service';
 
 interface AuthenticatedRequest extends Request {
@@ -45,6 +60,29 @@ export class UsersController {
     return this.usersService.updateUser(user, input);
   }
 
+  /** Sets the profile picture from a data URL ({ image: "data:image/jpeg;base64,..." }); returns the user. */
+  @Put('me/photo')
+  @UseGuards(FirebaseAuthGuard)
+  async uploadPhoto(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
+    const user = await this.getAuthenticatedUser(request);
+
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      throw new BadRequestException('Please choose a photo to upload.');
+    }
+
+    rejectUnknownKeys(body, ['image'], 'Unsupported profile photo field was provided.');
+    const image = validateProfilePhoto((body as { image?: unknown }).image);
+
+    return this.usersService.updateUser(user, { profileImageUrl: image });
+  }
+
+  @Delete('me/photo')
+  @UseGuards(FirebaseAuthGuard)
+  async removePhoto(@Req() request: AuthenticatedRequest) {
+    const user = await this.getAuthenticatedUser(request);
+    return this.usersService.updateUser(user, { profileImageUrl: null });
+  }
+
   @Delete('me')
   @HttpCode(HttpStatus.NO_CONTENT)
   @UseGuards(FirebaseAuthGuard)
@@ -56,6 +94,16 @@ export class UsersController {
     }
 
     await this.firebaseAdminService.deleteUser(request.user.uid);
+  }
+
+  private async getAuthenticatedUser(request: AuthenticatedRequest) {
+    const user = await this.usersService.findByFirebaseUid(request.user.uid);
+
+    if (!user) {
+      throw new NotFoundException('Authenticated user has not been synchronized.');
+    }
+
+    return user;
   }
 
   private validateUpdateBody(body: UpdateCurrentUserDto) {
