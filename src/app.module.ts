@@ -5,6 +5,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 
 import anthropicConfig from './config/anthropic.config';
 import databaseConfig from './config/database.config';
+import { createDataSourceWithCategoryPreSync } from './database/category-pre-sync';
+import { CategoriesModule } from './categories/categories.module';
 import { UsersModule } from './users/users.module';
 import { UserPreferencesModule } from './user-preferences/user-preferences.module';
 import { AuthModule } from './auth/auth.module';
@@ -17,6 +19,7 @@ import { IncomeModule } from './income/income.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { NotificationTriggersModule } from './notifications/triggers/notification-triggers.module';
 import { SavingsModule } from './savings/savings.module';
+import { SupportModule } from './support/support.module';
 
 @Module({
   imports: [
@@ -41,6 +44,8 @@ import { SavingsModule } from './savings/savings.module';
         autoLoadEntities: true,
         synchronize: true,
       }),
+      // Converts expenses.category to varchar and renames old category names before synchronize runs.
+      dataSourceFactory: async (options) => createDataSourceWithCategoryPreSync(options!),
     }),
 
     UsersModule,
@@ -50,6 +55,8 @@ import { SavingsModule } from './savings/savings.module';
     AuthModule,
 
     ExpensesModule,
+
+    CategoriesModule,
 
     SavingsModule,
 
@@ -67,6 +74,8 @@ import { SavingsModule } from './savings/savings.module';
     NotificationsModule,
 
     NotificationTriggersModule,
+
+    SupportModule,
   ],
 })
 export class AppModule {}
