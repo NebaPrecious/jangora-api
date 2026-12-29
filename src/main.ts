@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
+import { buildCorsOrigins } from './config/cors';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -9,16 +10,15 @@ async function bootstrap() {
   app.useBodyParser('json', { limit: '1mb' });
 
   app.enableCors({
-    // Any local dev server port (ng serve falls back to 4201, 4202… when 4200 is busy) and the native app shells.
-    origin: [
-      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/,
-      'capacitor://localhost',
-      'ionic://localhost',
-    ],
+    // Local dev servers and the native app shells, plus the exact origins listed in ALLOWED_ORIGINS
+    // (comma-separated, e.g. the hosted web app's domain).
+    origin: buildCorsOrigins(process.env),
     credentials: true,
   });
 
-  await app.listen(3000);
+  // Hosting platforms (Railway) provide the port in PORT; 3000 locally.
+  const port = parseInt(process.env.PORT || '3000', 10);
+  await app.listen(port);
 }
 bootstrap().catch((error: unknown) => {
   console.error('Failed to start Jangora API:', error);

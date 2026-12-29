@@ -3,6 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, DecodedIdToken } from 'firebase-admin/auth';
 
+import { normalizeFirebasePrivateKey } from './private-key';
+
 @Injectable()
 export class FirebaseAdminService {
   constructor(private readonly configService: ConfigService) {
@@ -19,7 +21,7 @@ export class FirebaseAdminService {
         credential: cert({
           projectId,
           clientEmail,
-          privateKey: privateKey.replace(/\\n/g, '\n'),
+          privateKey: normalizeFirebasePrivateKey(privateKey),
         }),
       });
     }

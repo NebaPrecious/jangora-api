@@ -3,8 +3,11 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
+import { AppController } from './app.controller';
+import { AppService } from './app.service';
 import anthropicConfig from './config/anthropic.config';
 import databaseConfig from './config/database.config';
+import type { DatabaseConnectionOptions } from './config/database-connection';
 import { createDataSourceWithCategoryPreSync } from './database/category-pre-sync';
 import { CategoriesModule } from './categories/categories.module';
 import { UsersModule } from './users/users.module';
@@ -33,13 +36,8 @@ import { SupportModule } from './support/support.module';
       useFactory: (configService: ConfigService) => ({
         type: 'postgres',
 
-        host: configService.get<string>('database.host'),
-        port: configService.get<number>('database.port'),
-
-        username: configService.get<string>('database.username'),
-        password: configService.get<string>('database.password'),
-
-        database: configService.get<string>('database.database'),
+        // DATABASE_URL + SSL when set (hosted), otherwise DB_HOST / DB_PORT / ... (local). See config/database-connection.ts.
+        ...configService.getOrThrow<DatabaseConnectionOptions>('database'),
 
         autoLoadEntities: true,
         synchronize: true,
@@ -77,5 +75,7 @@ import { SupportModule } from './support/support.module';
 
     SupportModule,
   ],
+  controllers: [AppController],
+  providers: [AppService],
 })
 export class AppModule {}

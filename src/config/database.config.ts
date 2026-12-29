@@ -1,11 +1,8 @@
+import { resolveDatabaseConnection } from './database-connection';
+
 export default () => ({
-  database: {
-    host: process.env.DB_HOST,
-    port: parseInt(process.env.DB_PORT || '5432', 10),
-    username: process.env.DB_USERNAME,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_DATABASE,
-  },
+  // DATABASE_URL when set (hosted), otherwise DB_HOST / DB_PORT / DB_USERNAME / DB_PASSWORD / DB_DATABASE (local).
+  database: resolveDatabaseConnection(process.env),
   firebase: {
     projectId: process.env.FIREBASE_PROJECT_ID,
     clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
