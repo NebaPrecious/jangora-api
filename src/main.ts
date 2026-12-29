@@ -10,7 +10,11 @@ async function bootstrap() {
 
   app.enableCors({
     // Any local dev server port (ng serve falls back to 4201, 4202… when 4200 is busy) and the native app shells.
-    origin: [/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/, 'capacitor://localhost', 'ionic://localhost'],
+    origin: [
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/,
+      'capacitor://localhost',
+      'ionic://localhost',
+    ],
     credentials: true,
   });
 

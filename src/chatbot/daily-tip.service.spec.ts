@@ -44,6 +44,15 @@ describe('DailyTipService', () => {
     expect(anthropic.messages.create).not.toHaveBeenCalled();
   });
 
+  it('looks up the saved tip in the user\'s current language, so switching language gets a new tip', async () => {
+    userPreferencesService.getLanguageForUser.mockResolvedValue('fr');
+    tipsRepository.findOne.mockResolvedValue({ content: 'Continuez ainsi.' });
+
+    await service.getTipForUser(user, '2026-12-08');
+
+    expect(tipsRepository.findOne).toHaveBeenCalledWith({ where: { userId: 'user-id', date: '2026-12-08', language: 'fr' } });
+  });
+
   it('returns no tip, without calling Claude, when the user has no data yet', async () => {
     tipsRepository.findOne.mockResolvedValue(null);
     financialContextService.buildForUser.mockResolvedValue({ text: '', hasData: false });
@@ -60,7 +69,7 @@ describe('DailyTipService', () => {
     const result = await service.getTipForUser(user, '2026-12-08');
 
     expect(result).toEqual({ date: '2026-12-08', tip: 'You saved 5000 XAF.' });
-    expect(insertChain.values).toHaveBeenCalledWith({ userId: 'user-id', date: '2026-12-08', content: 'You saved 5000 XAF.' });
+    expect(insertChain.values).toHaveBeenCalledWith({ userId: 'user-id', date: '2026-12-08', language: 'en', content: 'You saved 5000 XAF.' });
     const args = anthropic.messages.create.mock.calls[0][0];
     expect(args.system).toContain('Total saved: 5000.');
     expect(args.messages[0].role).toBe('user');

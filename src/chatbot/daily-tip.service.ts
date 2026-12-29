@@ -38,7 +38,8 @@ export class DailyTipService {
     date: string,
     timeZone = DEFAULT_TIME_ZONE,
   ): Promise<{ date: string; tip: string | null }> {
-    const existing = await this.tipsRepository.findOne({ where: { userId: user.id, date } });
+    const language = await this.userPreferencesService.getLanguageForUser(user);
+    const existing = await this.tipsRepository.findOne({ where: { userId: user.id, date, language } });
 
     if (existing) {
       return { date, tip: existing.content };
@@ -50,7 +51,6 @@ export class DailyTipService {
       return { date, tip: null };
     }
 
-    const language = await this.userPreferencesService.getLanguageForUser(user);
     const content = await this.writeTip(context.text, language);
 
     if (!content) {
@@ -62,11 +62,11 @@ export class DailyTipService {
       .createQueryBuilder()
       .insert()
       .into(DailyTip)
-      .values({ userId: user.id, date, content })
+      .values({ userId: user.id, date, language, content })
       .orIgnore()
       .execute();
 
-    const saved = await this.tipsRepository.findOne({ where: { userId: user.id, date } });
+    const saved = await this.tipsRepository.findOne({ where: { userId: user.id, date, language } });
     return { date, tip: saved?.content ?? content };
   }
 
